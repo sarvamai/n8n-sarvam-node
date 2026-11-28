@@ -433,7 +433,28 @@ export class Sarvam implements INodeType {
 						name: 'with_timestamps',
 						type: 'boolean',
 						default: false,
-						description: 'Whether to return chunk-level timestamps',
+						description:
+							'Whether to return the legacy chunk-level timestamps object. Being deprecated — prefer Timestamp Granularity',
+					},
+					{
+						displayName: 'Timestamp Granularity',
+						name: 'timestamp_granularity',
+						type: 'options',
+						default: '',
+						options: [
+							{ name: 'None', value: '' },
+							{
+								name: 'Segment',
+								value: 'segment',
+								description: 'One entry per audio chunk; works on every model and mode',
+							},
+							{
+								name: 'Word',
+								value: 'word',
+								description: 'One entry per word. Saaras V4 only, in Transcribe, Codemix, Verbatim or Translit mode',
+							},
+						],
+						description: 'Timestamp format to return. Word-level requires Saaras V4',
 					},
 					{
 						displayName: 'Language',
@@ -465,7 +486,7 @@ export class Sarvam implements INodeType {
 				default: 'bulbul:v4-flash',
 				options: [
 					{ name: 'Bulbul V4 Flash', value: 'bulbul:v4-flash', description: 'Latest model with 200+ persona voices' },
-					{ name: 'Bulbul V3 (Ends Nov 10, 2026)', value: 'bulbul:v3', description: 'Legacy model with classic speakers' },
+					{ name: 'Bulbul V3 (Ends Nov 30, 2026)', value: 'bulbul:v3', description: 'Legacy model with classic speakers' },
 				],
 				displayOptions: { show: { resource: ['speech'], operation: ['textToSpeech'] } },
 			},
@@ -722,6 +743,23 @@ async function handleSpeechOperations(
 		const options = this.getNodeParameter('speechToTextOptions', i, {}) as IDataObject;
 		if (options.language_code) extraFields.language_code = options.language_code;
 		if (options.with_timestamps) extraFields.with_timestamps = 'true';
+		if (options.timestamp_granularity) {
+			if (options.timestamp_granularity === 'word') {
+				if (extraFields.model !== 'saaras:v4') {
+					throw new NodeOperationError(
+						this.getNode(),
+						'Word-level timestamps are only supported with Saaras V4, in Transcribe, Codemix, Verbatim or Translit mode.',
+					);
+				}
+				if (!['transcribe', 'codemix', 'verbatim', 'translit'].includes(String(extraFields.mode))) {
+					throw new NodeOperationError(
+						this.getNode(),
+						'Word-level timestamps need Transcribe, Codemix, Verbatim or Translit mode.',
+					);
+				}
+			}
+			extraFields.timestamp_granularity = options.timestamp_granularity;
+		}
 		if (options.keyterms) {
 			if (extraFields.model !== 'saaras:v4') {
 				throw new NodeOperationError(this.getNode(), 'Key Terms are only supported with Saaras V4. Switch the Model to Saaras V4.');
