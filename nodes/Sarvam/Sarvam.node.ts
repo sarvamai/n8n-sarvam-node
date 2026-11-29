@@ -429,11 +429,31 @@ export class Sarvam implements INodeType {
 						description: 'Comma-separated terms (max 50, 64 characters each) to bias recognition. Saaras V4 only.',
 					},
 					{
-						displayName: 'Timestamps',
+						displayName: 'Timestamp Granularity',
+						name: 'timestamp_granularity',
+						type: 'options',
+						default: '',
+						options: [
+							{ name: 'None', value: '' },
+							{
+								name: 'Segment',
+								value: 'segment',
+								description: 'A segments list, one {text, start, end} entry per chunk of audio',
+							},
+							{
+								name: 'Word',
+								value: 'word',
+								description: 'A words list, one {text, start, end} entry per word. Saaras V4 only, and not in Translate mode',
+							},
+						],
+						description: 'Timestamps to return, as {text, start, end} objects in seconds. Preferred over Timestamps (Legacy).',
+					},
+					{
+						displayName: 'Timestamps (Legacy)',
 						name: 'with_timestamps',
 						type: 'boolean',
 						default: false,
-						description: 'Whether to return chunk-level timestamps',
+						description: 'Whether to return timestamps in the older format: one entry per chunk of audio, in three parallel lists. Deprecated soon — use Timestamp Granularity instead.',
 					},
 					{
 						displayName: 'Language',
@@ -722,6 +742,24 @@ async function handleSpeechOperations(
 		const options = this.getNodeParameter('speechToTextOptions', i, {}) as IDataObject;
 		if (options.language_code) extraFields.language_code = options.language_code;
 		if (options.with_timestamps) extraFields.with_timestamps = 'true';
+		if (options.timestamp_granularity) {
+			if (
+				options.timestamp_granularity === 'word' &&
+				extraFields.model !== 'saaras:v4'
+			) {
+				throw new NodeOperationError(
+					this.getNode(),
+					'Word-level timestamps are only supported with Saaras V4. Switch the Model to Saaras V4.',
+				);
+			}
+			if (options.timestamp_granularity === 'word' && extraFields.mode === 'translate') {
+				throw new NodeOperationError(
+					this.getNode(),
+					'Word-level timestamps are not available in Translate mode. Use Transcribe, Code Mixed, Verbatim or Transliterate.',
+				);
+			}
+			extraFields.timestamp_granularity = options.timestamp_granularity as string;
+		}
 		if (options.keyterms) {
 			if (extraFields.model !== 'saaras:v4') {
 				throw new NodeOperationError(this.getNode(), 'Key Terms are only supported with Saaras V4. Switch the Model to Saaras V4.');
