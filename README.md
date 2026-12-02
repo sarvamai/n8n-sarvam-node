@@ -29,13 +29,35 @@ In n8n, create a new **Sarvam AI API** credential and paste your API key.
 | Operation | Description |
 |---|---|
 | **Speech to Text** | Transcribe audio files with multiple modes — transcribe, translate to English, transliterate (roman), code-mixed, and verbatim. Uses Saaras V4 by default (adds key term prompting); Saaras V3 is selectable |
-| **Text to Speech** | Convert text to natural-sounding speech with Bulbul V4 Flash (default, 222 persona voices) or Bulbul V3 (37 voices, ends Nov 10, 2026) |
+| **Text to Speech** | Convert text to natural-sounding speech with Bulbul V4 Flash (default, 200+ persona voices) or Bulbul V3 (37 voices) |
 
 ### Chat
 
 | Operation | Description |
 |---|---|
-| **Complete** | Generate chat completions with Sarvam-105B or Sarvam-105B Conversations, with optional reasoning control |
+| **Complete** | Generate chat completions through Sarvam's Chat Completion V2 API (`/v2/chat/completions`), with optional reasoning control |
+
+### Chat models
+
+| Model | ID | Context | Reasoning Effort |
+|---|---|---|---|
+| Sarvam 105B (default) | `sarvam-105b` | 128K | Low, Medium, High, or Disabled |
+| Sarvam 105B Conversations | `sarvam-105b-conversations` | 32K | None (never reasons) |
+| GLM 5.3 | `glm5.3` | 1M | Low, High, Max (can't be disabled) |
+| GLM 5.3 Flash | `glm5.3-flash` | 1M | Low, High, Max (can't be disabled) |
+| Gemma 4 31B | `gemma4` | 262K | Low, High, Max; off unless set |
+| DeepSeek V4.1 Flash 1017 | `deepseekv4.1-flash-1017` | 1M | Low, High, Max, or Disabled |
+| DeepSeek V4.1 Flash 1017 Interactive | `deepseekv4.1-flash-1017-interactive` | 1M | Low, High, Max, or Disabled |
+
+The node checks the Reasoning Effort against the model before sending the request. Reasoning tokens count toward **Max Tokens** and are billed as output tokens. See [Sarvam's model list](https://docs.sarvam.ai/api/token-factory/models) for prices.
+
+## Upgrading to 0.3.0
+
+0.3.0 moves **Chat → Complete** to Sarvam's Chat Completion V2 API (`/v2/chat/completions`). Speech to Text and Text to Speech are unchanged. Breaking changes for existing chat workflows:
+
+- **Wiki Grounding is removed.** `/v2` rejects the `wiki_grounding` field. Workflows that set it still run; the option is ignored.
+- **Reasoning Effort is checked against the model** before the request is sent. A level the model doesn't accept (for example **Max** on Sarvam 105B, or **Disabled** on GLM) now stops the node with an error that lists the accepted levels. See the table above.
+- **The default reasoning level on Sarvam 105B is now `low`.** With Reasoning Effort left on **Auto (Model Default)**, the model uses its `/v2` default, `low`. 0.2.x labelled the default **Medium**. Set **Medium** explicitly to keep the old behaviour.
 
 ## Speech to Text Modes
 
@@ -53,13 +75,13 @@ In n8n, create a new **Sarvam AI API** credential and paste your API key.
 
 **Text to Speech (11 languages):** Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil, Telugu.
 
-**Chat:** Supports all languages via Sarvam-105B, the flagship chat model.
+**Chat:** Sarvam-105B is trained for Indian languages; the other models are open-weight models served by Sarvam.
 
 ## Publishing (maintainers)
 
 Releases go to npm from **GitHub Actions** with [npm provenance](https://docs.npmjs.com/generating-provenance-statements/), per [n8n’s publishing rules](https://docs.n8n.io/integrations/creating-nodes/deploy/submit-community-nodes/).
 
-1. On [npm](https://www.npmjs.com/), add **Trusted Publishers** for this package: GitHub Actions, repository `vinayak-sarvam/n8n-sarvam-node`, workflow **`publish.yml`**. Alternatively, store an **`NPM_TOKEN`** secret in GitHub (granular token with write access to this package).
+1. On [npm](https://www.npmjs.com/), add **Trusted Publishers** for this package: GitHub Actions, repository `sarvamai/n8n-sarvam-node`, workflow **`publish.yml`**. Alternatively, store an **`NPM_TOKEN`** secret in GitHub (granular token with write access to this package).
 2. Either:
    - **Tag the version already in `package.json`:** with `main` at the version you want (for example `0.1.6`), run `git tag 0.1.6 && git push origin 0.1.6`, **or**
    - **Interactive bump:** on `main`, run **`npm run release`** to bump the version, update the changelog, commit, tag, and push (nothing is published from your laptop).
@@ -70,7 +92,7 @@ Releases go to npm from **GitHub Actions** with [npm provenance](https://docs.np
 For a **manual** publish while CI is sorted out, log in to npm (`npm login` or a valid `~/.npmrc` token), then from the repo root:
 
 ```bash
-npm run publish:cli
+npm run lint && npm run build && RELEASE_MODE=true npm publish --provenance=false
 ```
 
 That runs lint, build, then **`npm publish`** with **`RELEASE_MODE=true`** (so `prepublishOnly` passes) and **`--provenance=false`** (local publishes cannot satisfy `publishConfig.provenance` the way CI does). **n8n Cloud verification still expects** a GitHub Actions publish with provenance when you submit.
@@ -82,6 +104,16 @@ Keep **`package.json` `version` and `nodes/` on `main` aligned** with what you i
 If the **Publish** workflow shows provenance then **`E404` on `PUT …/n8n-nodes-sarvam`**: that response usually means **no publish permission** (not a missing package). Use **npm ≥11.5.1**, Node **≥22.14**, and a **`repository.url`** that matches this GitHub repo. For **Trusted Publishers (OIDC)** only: remove the **`environment: NPM_TOKEN`** line from [`.github/workflows/publish.yml`](.github/workflows/publish.yml) if you do not use that GitHub Environment (otherwise the job can fail before publish). Delete any unused **`NPM_TOKEN`** secret; the workflow uses **`NODE_AUTH_TOKEN=""`** with `registry-url` for OIDC (see [setup-node#1440](https://github.com/actions/setup-node/issues/1440)). For **token publish**, keep **`NPM_TOKEN`**. If that value is stored under **Settings → Environments → … → Environment secrets**, the workflow job must declare **`environment: <that-environment-name>`** (this repo uses **`NPM_TOKEN`**) or GitHub never injects the secret and you get **`ENEEDAUTH`**. Repository-level **Actions** secrets do not need `environment:`.
 
 If the log shows **`NPM_TOKEN length: …`** but **`npm whoami` → 401**, the secret value is **not a valid npm credential** (revoked, expired, typo, or not **Read and write** for `n8n-nodes-sarvam`). Create a **new granular token** on [npmjs.com](https://www.npmjs.com/settings/~/tokens) while logged in as **`vinayak-sarvam`**, paste the full value into the **`NPM_TOKEN`** environment secret, and re-run the workflow. **`npm whoami`** in the log must succeed and print **`vinayak-sarvam`** before publish.
+
+## Development
+
+```bash
+npm ci
+npm run lint
+npm test                                  # builds, then runs the unit tests in test/
+npx @n8n/scan-community-package .        # n8n's verification scan of the local build
+npm run dev                               # starts n8n with this node loaded
+```
 
 ## Resources
 

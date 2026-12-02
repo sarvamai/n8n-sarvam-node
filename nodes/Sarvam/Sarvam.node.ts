@@ -5,9 +5,76 @@ import type {
 	INodeType,
 	INodeTypeDescription,
 } from 'n8n-workflow';
-import { NodeOperationError } from 'n8n-workflow';
+import { NodeConnectionTypes, NodeOperationError } from 'n8n-workflow';
 
 const BASE_URL = 'https://api.sarvam.ai';
+
+type ReasoningLevel = 'low' | 'medium' | 'high' | 'max';
+
+interface ChatModel {
+	name: string;
+	value: string;
+	description: string;
+	// Levels POST /v2/chat/completions accepts for this model. Empty means the model never reasons.
+	reasoningLevels: ReasoningLevel[];
+	// How to turn thinking off: send "none", leave the field out, or not possible.
+	// JSON null does not work on /v2: it means "use the default" and the model still reasons.
+	reasoningOff: 'none' | 'omit' | 'unsupported';
+}
+
+// Serverless chat models on POST /v2/chat/completions.
+// Reasoning levels follow each model's page on docs.sarvam.ai/api/token-factory/models and GET /v2/models (checked 2026-12-02).
+const CHAT_MODELS: ChatModel[] = [
+	{
+		name: 'Sarvam 105B',
+		value: 'sarvam-105b',
+		description: '128K context; Indian languages, reasoning and agentic tasks',
+		reasoningLevels: ['low', 'medium', 'high'],
+		reasoningOff: 'none',
+	},
+	{
+		name: 'Sarvam 105B Conversations',
+		value: 'sarvam-105b-conversations',
+		description: '32K context; real-time dialogue and voice agents, no reasoning',
+		reasoningLevels: [],
+		reasoningOff: 'omit',
+	},
+	{
+		name: 'GLM 5.3',
+		value: 'glm5.3',
+		description: '1M context; always reasons (defaults to max)',
+		reasoningLevels: ['low', 'high', 'max'],
+		reasoningOff: 'unsupported',
+	},
+	{
+		name: 'GLM 5.3 Flash',
+		value: 'glm5.3-flash',
+		description: '1M context; image input; always reasons (defaults to high)',
+		reasoningLevels: ['low', 'high', 'max'],
+		reasoningOff: 'unsupported',
+	},
+	{
+		name: 'Gemma 4 31B',
+		value: 'gemma4',
+		description: '262K context; image input; reasons only when Reasoning Effort is set',
+		reasoningLevels: ['low', 'high', 'max'],
+		reasoningOff: 'omit',
+	},
+	{
+		name: 'DeepSeek V4.1 Flash 1017',
+		value: 'deepseekv4.1-flash-1017',
+		description: '1M context; image input; reasons by default (high)',
+		reasoningLevels: ['low', 'high', 'max'],
+		reasoningOff: 'none',
+	},
+	{
+		name: 'DeepSeek V4.1 Flash 1017 Interactive',
+		value: 'deepseekv4.1-flash-1017-interactive',
+		description: 'Same model on a high-throughput deployment (200+ output tokens/s)',
+		reasoningLevels: ['low', 'high', 'max'],
+		reasoningOff: 'none',
+	},
+];
 
 const STT_LANGUAGES = [
 	{ name: 'Auto Detect', value: 'unknown' },
@@ -319,7 +386,7 @@ export class Sarvam implements INodeType {
 	description: INodeTypeDescription = {
 		displayName: 'Sarvam AI',
 		name: 'sarvam',
-		icon: 'file:sarvam.svg',
+		icon: { light: 'file:sarvam.svg', dark: 'file:sarvam.dark.svg' },
 		group: ['transform'],
 		usableAsTool: true,
 		version: 1,
@@ -328,8 +395,8 @@ export class Sarvam implements INodeType {
 		defaults: {
 			name: 'Sarvam AI',
 		},
-		inputs: ['main'],
-		outputs: ['main'],
+		inputs: [NodeConnectionTypes.Main],
+		outputs: [NodeConnectionTypes.Main],
 		credentials: [
 			{
 				name: 'sarvamApi',
@@ -465,7 +532,7 @@ export class Sarvam implements INodeType {
 				default: 'bulbul:v4-flash',
 				options: [
 					{ name: 'Bulbul V4 Flash', value: 'bulbul:v4-flash', description: 'Latest model with 200+ persona voices' },
-					{ name: 'Bulbul V3 (Ends Nov 10, 2026)', value: 'bulbul:v3', description: 'Legacy model with classic speakers' },
+					{ name: 'Bulbul V3', value: 'bulbul:v3', description: 'Previous model with 37 classic speakers' },
 				],
 				displayOptions: { show: { resource: ['speech'], operation: ['textToSpeech'] } },
 			},
@@ -564,10 +631,7 @@ export class Sarvam implements INodeType {
 				type: 'options',
 				required: true,
 				default: 'sarvam-105b',
-				options: [
-					{ name: 'Sarvam 105B', value: 'sarvam-105b', description: '128K context; complex reasoning and agentic tasks' },
-					{ name: 'Sarvam 105B Conversations', value: 'sarvam-105b-conversations', description: '32K context; real-time dialogue and voice agents' },
-				],
+				options: CHAT_MODELS.map(({ name, value, description }) => ({ name, value, description })),
 				displayOptions: { show: { resource: ['chat'], operation: ['complete'] } },
 			},
 			{
@@ -627,12 +691,14 @@ export class Sarvam implements INodeType {
 						type: 'options',
 						default: '',
 						options: [
-							{ name: 'API Default (Medium)', value: '' },
-							{ name: 'Disabled', value: 'none', description: 'Turn thinking off' },
+							{ name: 'Auto (Model Default)', value: '', description: 'Let the model use its own default' },
+							{ name: 'Disabled', value: 'none', description: 'Turn thinking off (Sarvam 105B, Gemma 4, DeepSeek)' },
 							{ name: 'High', value: 'high' },
 							{ name: 'Low', value: 'low' },
-							{ name: 'Medium', value: 'medium' },
+							{ name: 'Max', value: 'max', description: 'GLM, Gemma 4 and DeepSeek' },
+							{ name: 'Medium', value: 'medium', description: 'Sarvam 105B only' },
 						],
+						description: 'How much the model thinks before answering. Reasoning tokens are billed as output tokens.',
 					},
 					{
 						displayName: 'Seed',
@@ -654,13 +720,6 @@ export class Sarvam implements INodeType {
 						type: 'number',
 						default: 1,
 						typeOptions: { minValue: 0, maxValue: 1, numberPrecision: 2 },
-					},
-					{
-						displayName: 'Wiki Grounding',
-						name: 'wiki_grounding',
-						type: 'boolean',
-						default: false,
-						description: 'Whether to ground responses using Wikipedia',
 					},
 				],
 			},
@@ -696,7 +755,7 @@ export class Sarvam implements INodeType {
 				returnData.push({ json: { error: (error as Error).message }, pairedItem: { item: i } });
 					continue;
 				}
-				throw error;
+				throw new NodeOperationError(this.getNode(), error as Error, { itemIndex: i });
 			}
 		}
 
@@ -820,24 +879,67 @@ async function handleChatOperations(
 	if (options.max_tokens) body.max_tokens = options.max_tokens;
 	if (options.frequency_penalty !== undefined) body.frequency_penalty = options.frequency_penalty;
 	if (options.presence_penalty !== undefined) body.presence_penalty = options.presence_penalty;
-	if (options.wiki_grounding !== undefined) body.wiki_grounding = options.wiki_grounding;
 	if (options.seed) body.seed = options.seed;
-	if (options.reasoning_effort === 'none') body.reasoning_effort = null;
-	else if (options.reasoning_effort) body.reasoning_effort = options.reasoning_effort;
+	applyReasoningEffort.call(this, body, model, (options.reasoning_effort as string) ?? '');
 
-	return await makeApiRequest.call(this, 'POST', '/v1/chat/completions', body);
+	return await makeApiRequest.call(this, 'POST', '/v2/chat/completions', body);
+}
+
+function applyReasoningEffort(
+	this: IExecuteFunctions,
+	body: IDataObject,
+	model: string,
+	effort: string,
+): void {
+	const spec = CHAT_MODELS.find((m) => m.value === model);
+	// Unknown ids (e.g. set by expression) pass through unchecked; the API returns 400/404 if invalid.
+	if (!effort || !spec) {
+		if (effort) body.reasoning_effort = effort;
+		return;
+	}
+	if (spec.reasoningLevels.length === 0) return; // model never reasons; a level would be ignored
+
+	if (effort === 'none') {
+		if (spec.reasoningOff === 'unsupported') {
+			throw new NodeOperationError(this.getNode(), `${spec.name} can't turn reasoning off. Pick Low for the shortest thinking.`);
+		}
+		if (spec.reasoningOff === 'none') body.reasoning_effort = 'none';
+		return;
+	}
+	if (!spec.reasoningLevels.includes(effort as ReasoningLevel)) {
+		throw new NodeOperationError(
+			this.getNode(),
+			`${spec.name} doesn't accept reasoning effort "${effort}". Use one of: ${spec.reasoningLevels.join(', ')}.`,
+		);
+	}
+	body.reasoning_effort = effort;
 }
 
 function formatApiError(error: unknown): string {
-	const err = error as { statusCode?: number; message?: string; body?: { error?: { message?: string }; detail?: string } };
-	const status = err.statusCode;
-	const apiMessage = err.body?.error?.message ?? err.body?.detail ?? err.message ?? 'Unknown error';
+	type ErrorBody = { error?: { message?: string; code?: string }; detail?: string };
+	// n8n's httpRequestWithAuthentication throws a NodeApiError: the status is a string in
+	// `httpCode` and Sarvam's JSON body is in `context.data`. Plain errors carry `statusCode`/`body`.
+	const err = error as {
+		statusCode?: number;
+		httpCode?: string | null;
+		message?: string;
+		description?: string | null;
+		body?: ErrorBody;
+		context?: { data?: ErrorBody };
+	};
+	const status = err.statusCode ?? (err.httpCode ? Number(err.httpCode) : undefined);
+	const body = err.body ?? err.context?.data;
+	const apiMessage =
+		body?.error?.message ?? body?.detail ?? err.description ?? err.message ?? 'Unknown error';
 
 	if (status === 401 || status === 403) {
 		return 'Invalid or expired API key. Check your Sarvam AI credential.';
 	}
 	if (status === 402 || apiMessage.includes('insufficient_quota')) {
 		return 'Insufficient API credits. Top up at dashboard.sarvam.ai.';
+	}
+	if (status === 404) {
+		return `Not found: ${apiMessage}. Check the model ID (it is case-sensitive).`;
 	}
 	if (status === 422) {
 		return `Invalid request: ${apiMessage}`;

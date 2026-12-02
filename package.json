@@ -1,7 +1,7 @@
 {
 	"name": "n8n-nodes-sarvam",
-	"version": "0.2.1",
-	"description": "n8n community node for Sarvam AI - Indian language AI APIs for translation, speech, and chat",
+	"version": "0.3.0",
+	"description": "n8n community node for Sarvam AI - Indian language AI APIs for speech and chat, including Sarvam 105B, GLM 5.3, Gemma 4 and DeepSeek",
 	"keywords": [
 		"n8n-community-node-package"
 	],
@@ -28,6 +28,7 @@
 		"build": "n8n-node build",
 		"lint": "n8n-node lint",
 		"lint:fix": "n8n-node lint --fix",
+		"test": "n8n-node build && node --test test/",
 		"prepublishOnly": "n8n-node prerelease",
 		"release": "n8n-node release"
 	},
