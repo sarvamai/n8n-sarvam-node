@@ -28,7 +28,7 @@
 		"build": "n8n-node build",
 		"lint": "n8n-node lint",
 		"lint:fix": "n8n-node lint --fix",
-		"test": "n8n-node build && node --test test/",
+		"test": "n8n-node build && node --test test/*.test.cjs",
 		"prepublishOnly": "n8n-node prerelease",
 		"release": "n8n-node release"
 	},
