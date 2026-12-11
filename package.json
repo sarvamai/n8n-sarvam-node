@@ -1,7 +1,7 @@
 {
 	"name": "n8n-nodes-sarvam",
 	"version": "0.3.0",
-	"description": "n8n community node for Sarvam AI - Indian language AI APIs for speech and chat, including Sarvam 105B, GLM 5.3, Gemma 4 and DeepSeek",
+	"description": "n8n community node for Sarvam AI - Indian language AI APIs for speech and chat, including Sarvam 105B, GLM 5.3, Gemma 4, DeepSeek and Qwen",
 	"keywords": [
 		"n8n-community-node-package"
 	],

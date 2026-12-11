@@ -48,8 +48,11 @@ In n8n, create a new **Sarvam AI API** credential and paste your API key.
 | Gemma 4 31B | `gemma4` | 262K | Low, High, Max; off unless set |
 | DeepSeek V4.1 Flash 1017 | `deepseekv4.1-flash-1017` | 1M | Low, High, Max, or Disabled |
 | DeepSeek V4.1 Flash 1017 Interactive | `deepseekv4.1-flash-1017-interactive` | 1M | Low, High, Max, or Disabled |
+| Qwen 3.8 27B | `qwen38-27b` | 262K | Low, Medium, High, Max (all think the same), or Disabled |
 
 The node checks the Reasoning Effort against the model before sending the request. Reasoning tokens count toward **Max Tokens** and are billed as output tokens. See [Sarvam's model list](https://docs.sarvam.ai/api/token-factory/models) for prices.
+
+A model ID set by an expression (rather than picked from the list) is not checked: the node sends the Reasoning Effort as set, and the API returns an error if the model rejects it.
 
 ## Upgrading to 0.3.0
 

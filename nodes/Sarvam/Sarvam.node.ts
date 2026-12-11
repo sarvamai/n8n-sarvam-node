@@ -23,7 +23,7 @@ interface ChatModel {
 }
 
 // Serverless chat models on POST /v2/chat/completions.
-// Reasoning levels follow each model's page on docs.sarvam.ai/api/token-factory/models and GET /v2/models (checked 2026-12-02).
+// Reasoning levels follow each model's page on docs.sarvam.ai/api/token-factory/models and GET /v2/models (checked 2026-12-11).
 const CHAT_MODELS: ChatModel[] = [
 	{
 		name: 'Sarvam 105B',
@@ -72,6 +72,14 @@ const CHAT_MODELS: ChatModel[] = [
 		value: 'deepseekv4.1-flash-1017-interactive',
 		description: 'Same model on a high-throughput deployment (200+ output tokens/s)',
 		reasoningLevels: ['low', 'high', 'max'],
+		reasoningOff: 'none',
+	},
+	{
+		name: 'Qwen 3.8 27B',
+		value: 'qwen38-27b',
+		description: '262K context; image input; reasons by default (every level thinks the same)',
+		// Accepts every level, but they don't change how much it thinks; only "none" turns thinking off.
+		reasoningLevels: ['low', 'medium', 'high', 'max'],
 		reasoningOff: 'none',
 	},
 ];
@@ -692,11 +700,11 @@ export class Sarvam implements INodeType {
 						default: '',
 						options: [
 							{ name: 'Auto (Model Default)', value: '', description: 'Let the model use its own default' },
-							{ name: 'Disabled', value: 'none', description: 'Turn thinking off (Sarvam 105B, Gemma 4, DeepSeek)' },
+							{ name: 'Disabled', value: 'none', description: 'Turn thinking off (Sarvam 105B, Gemma 4, DeepSeek, Qwen)' },
 							{ name: 'High', value: 'high' },
 							{ name: 'Low', value: 'low' },
-							{ name: 'Max', value: 'max', description: 'GLM, Gemma 4 and DeepSeek' },
-							{ name: 'Medium', value: 'medium', description: 'Sarvam 105B only' },
+							{ name: 'Max', value: 'max', description: 'GLM, Gemma 4, DeepSeek and Qwen' },
+							{ name: 'Medium', value: 'medium', description: 'Sarvam 105B and Qwen' },
 						],
 						description: 'How much the model thinks before answering. Reasoning tokens are billed as output tokens.',
 					},
@@ -755,6 +763,10 @@ export class Sarvam implements INodeType {
 				returnData.push({ json: { error: (error as Error).message }, pairedItem: { item: i } });
 					continue;
 				}
+				// new NodeOperationError() returns an existing NodeOperationError unchanged and drops
+				// its options, so set the item index on the error first. Other errors are wrapped.
+				const nodeError = error as NodeOperationError;
+				if (nodeError?.context) nodeError.context.itemIndex = i;
 				throw new NodeOperationError(this.getNode(), error as Error, { itemIndex: i });
 			}
 		}
@@ -879,7 +891,7 @@ async function handleChatOperations(
 	if (options.max_tokens) body.max_tokens = options.max_tokens;
 	if (options.frequency_penalty !== undefined) body.frequency_penalty = options.frequency_penalty;
 	if (options.presence_penalty !== undefined) body.presence_penalty = options.presence_penalty;
-	if (options.seed) body.seed = options.seed;
+	if (options.seed !== undefined) body.seed = options.seed;
 	applyReasoningEffort.call(this, body, model, (options.reasoning_effort as string) ?? '');
 
 	return await makeApiRequest.call(this, 'POST', '/v2/chat/completions', body);

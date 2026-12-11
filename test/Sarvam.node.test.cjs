@@ -8,12 +8,16 @@ const { Sarvam } = require(path.join(__dirname, '..', 'dist', 'nodes', 'Sarvam',
 
 const node = new Sarvam();
 
-function context(params, { response = { id: 'chatcmpl-1', choices: [] }, error, continueOnFail = false } = {}) {
+function context(params, { response = { id: 'chatcmpl-1', choices: [] }, error, continueOnFail = false, items = 1, perItem = {} } = {}) {
 	const calls = [];
 	return {
 		calls,
-		getInputData: () => [{ json: {} }],
-		getNodeParameter: (name, _i, fallback) => (name in params ? params[name] : fallback),
+		getInputData: () => Array.from({ length: items }, () => ({ json: {} })),
+		// perItem[i] overrides parameters for item i, like an expression that differs per item.
+		getNodeParameter: (name, i, fallback) => {
+			const p = { ...params, ...(perItem[i] ?? {}) };
+			return name in p ? p[name] : fallback;
+		},
 		getNode: () => ({ name: 'Sarvam AI', type: 'n8n-nodes-sarvam.sarvam', typeVersion: 1, parameters: {} }),
 		continueOnFail: () => continueOnFail,
 		helpers: {
@@ -51,6 +55,7 @@ test('chat model list offers every serverless /v2 model', () => {
 		'gemma4',
 		'deepseekv4.1-flash-1017',
 		'deepseekv4.1-flash-1017-interactive',
+		'qwen38-27b',
 	]);
 	assert.equal(property('chatModel').default, 'sarvam-105b');
 });
@@ -94,6 +99,16 @@ test('system message and sampling options are passed through', async () => {
 	});
 });
 
+test('seed 0 is sent, not dropped', async () => {
+	const { ctx } = await run(chat('glm5.3', { seed: 0 }));
+	assert.equal(ctx.calls[0].options.body.seed, 0);
+});
+
+test('no seed option sends no seed', async () => {
+	const { ctx } = await run(chat('glm5.3', {}));
+	assert.ok(!('seed' in ctx.calls[0].options.body));
+});
+
 test('model default reasoning sends no reasoning_effort', async () => {
 	const { ctx } = await run(chat('deepseekv4.1-flash-1017', { reasoning_effort: '' }));
 	assert.ok(!('reasoning_effort' in ctx.calls[0].options.body));
@@ -103,6 +118,7 @@ const disabled = [
 	['sarvam-105b', 'none'],
 	['deepseekv4.1-flash-1017', 'none'],
 	['deepseekv4.1-flash-1017-interactive', 'none'],
+	['qwen38-27b', 'none'],
 ];
 for (const [model, expected] of disabled) {
 	test(`disabling reasoning on ${model} sends ${JSON.stringify(expected)}`, async () => {
@@ -134,6 +150,10 @@ const accepted = [
 	['gemma4', 'max'],
 	['deepseekv4.1-flash-1017', 'low'],
 	['deepseekv4.1-flash-1017-interactive', 'max'],
+	['qwen38-27b', 'low'],
+	['qwen38-27b', 'medium'],
+	['qwen38-27b', 'high'],
+	['qwen38-27b', 'max'],
 ];
 for (const [model, effort] of accepted) {
 	test(`${model} accepts reasoning_effort ${effort}`, async () => {
@@ -211,6 +231,56 @@ test('continue on fail returns the error as item data', async () => {
 	const error = Object.assign(new Error('Request failed'), { statusCode: 429, body: {} });
 	const { output } = await run(chat('glm5.3'), { error, continueOnFail: true });
 	assert.deepEqual(output, [[{ json: { error: 'Rate limit exceeded. Please wait and try again.' }, pairedItem: { item: 0 } }]]);
+});
+
+// n8n uses context.itemIndex to show which input item failed.
+test('a validation error on item 2 reports itemIndex 1', async () => {
+	const ctx = context(chat('sarvam-105b'), { items: 3, perItem: { 1: { chatOptions: { reasoning_effort: 'max' } } } });
+	await assert.rejects(node.execute.call(ctx), (err) => {
+		assert.equal(err.name, 'NodeOperationError');
+		assert.match(err.message, /doesn't accept reasoning effort "max"/);
+		assert.equal(err.context.itemIndex, 1);
+		return true;
+	});
+	assert.equal(ctx.calls.length, 1, 'item 0 was sent, item 1 stopped before the API');
+});
+
+test('an API error on item 3 reports itemIndex 2', async () => {
+	let n = 0;
+	const ctx = context(chat('glm5.3'), { items: 3 });
+	ctx.helpers.httpRequestWithAuthentication = async () => {
+		if (n++ === 2) throw n8nApiError(429, {}, 'Too many requests');
+		return { id: 'ok', choices: [] };
+	};
+	await assert.rejects(node.execute.call(ctx), (err) => {
+		assert.match(err.message, /Rate limit exceeded/);
+		assert.equal(err.context.itemIndex, 2);
+		return true;
+	});
+});
+
+test('a plain error (not a NodeOperationError) is wrapped with its itemIndex', async () => {
+	const ctx = context(chat('glm5.3'), { items: 2 });
+	ctx.getNodeParameter = (name, i, fallback) => {
+		if (i === 1 && name === 'userMessage') throw new Error('boom');
+		return name in chat('glm5.3') ? chat('glm5.3')[name] : fallback;
+	};
+	await assert.rejects(node.execute.call(ctx), (err) => {
+		assert.equal(err.name, 'NodeOperationError');
+		assert.equal(err.context.itemIndex, 1);
+		return true;
+	});
+});
+
+test('continue on fail keeps going and pairs each error with its item', async () => {
+	const { ctx, output } = await run(chat('sarvam-105b'), {
+		items: 3,
+		continueOnFail: true,
+		perItem: { 1: { chatOptions: { reasoning_effort: 'max' } } },
+	});
+	assert.equal(ctx.calls.length, 2);
+	assert.deepEqual(output[0].map((o) => o.pairedItem.item), [0, 1, 2]);
+	assert.match(output[0][1].json.error, /doesn't accept reasoning effort "max"/);
 });
 
 // Speech paths are unchanged by the /v2 move; keep them pinned.
