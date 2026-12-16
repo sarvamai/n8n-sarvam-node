@@ -10,7 +10,7 @@ export class SarvamApi implements ICredentialType {
 
 	displayName = 'Sarvam AI API';
 
-	icon = { light: 'file:../nodes/Sarvam/sarvam.svg', dark: 'file:../nodes/Sarvam/sarvam.svg' } as const;
+	icon = { light: 'file:../nodes/Sarvam/sarvam.svg', dark: 'file:../nodes/Sarvam/sarvam.dark.svg' } as const;
 
 	documentationUrl = 'https://docs.sarvam.ai/api-reference-docs/authentication';
 
