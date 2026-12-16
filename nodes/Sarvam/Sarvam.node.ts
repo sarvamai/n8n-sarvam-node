@@ -23,7 +23,7 @@ interface ChatModel {
 }
 
 // Serverless chat models on POST /v2/chat/completions.
-// Reasoning levels follow each model's page on docs.sarvam.ai/api/token-factory/models and GET /v2/models (checked 2026-12-11).
+// Reasoning levels follow each model's page on docs.sarvam.ai/api/token-factory/models and GET /v2/models (checked 2026-12-16).
 const CHAT_MODELS: ChatModel[] = [
 	{
 		name: 'Sarvam 105B',
@@ -71,6 +71,13 @@ const CHAT_MODELS: ChatModel[] = [
 		name: 'DeepSeek V4.1 Flash 1017 Interactive',
 		value: 'deepseekv4.1-flash-1017-interactive',
 		description: 'Same model on a high-throughput deployment (200+ output tokens/s)',
+		reasoningLevels: ['low', 'high', 'max'],
+		reasoningOff: 'none',
+	},
+	{
+		name: 'DeepSeek V4.1 Flash 1214',
+		value: 'deepseekv4.1-flash-1214',
+		description: 'Newest DeepSeek V4.1 Flash; 1M context; image input; reasons by default (high)',
 		reasoningLevels: ['low', 'high', 'max'],
 		reasoningOff: 'none',
 	},

@@ -55,6 +55,7 @@ test('chat model list offers every serverless /v2 model', () => {
 		'gemma4',
 		'deepseekv4.1-flash-1017',
 		'deepseekv4.1-flash-1017-interactive',
+		'deepseekv4.1-flash-1214',
 		'qwen38-27b',
 	]);
 	assert.equal(property('chatModel').default, 'sarvam-105b');
@@ -118,6 +119,7 @@ const disabled = [
 	['sarvam-105b', 'none'],
 	['deepseekv4.1-flash-1017', 'none'],
 	['deepseekv4.1-flash-1017-interactive', 'none'],
+	['deepseekv4.1-flash-1214', 'none'],
 	['qwen38-27b', 'none'],
 ];
 for (const [model, expected] of disabled) {
@@ -150,6 +152,7 @@ const accepted = [
 	['gemma4', 'max'],
 	['deepseekv4.1-flash-1017', 'low'],
 	['deepseekv4.1-flash-1017-interactive', 'max'],
+	['deepseekv4.1-flash-1214', 'high'],
 	['qwen38-27b', 'low'],
 	['qwen38-27b', 'medium'],
 	['qwen38-27b', 'high'],
@@ -170,6 +173,7 @@ const rejected = [
 	['gemma4', 'medium', /doesn't accept reasoning effort "medium"/],
 	['deepseekv4.1-flash-1017', 'medium', /doesn't accept reasoning effort "medium"/],
 	['deepseekv4.1-flash-1017-interactive', 'medium', /doesn't accept reasoning effort "medium"/],
+	['deepseekv4.1-flash-1214', 'medium', /doesn't accept reasoning effort "medium"/],
 ];
 for (const [model, effort, message] of rejected) {
 	test(`${model} rejects reasoning_effort ${effort} before calling the API`, async () => {
