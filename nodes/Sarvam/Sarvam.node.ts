@@ -429,11 +429,23 @@ export class Sarvam implements INodeType {
 						description: 'Comma-separated terms (max 50, 64 characters each) to bias recognition. Saaras V4 only.',
 					},
 					{
-						displayName: 'Timestamps',
+						displayName: 'Timestamp Granularity',
+						name: 'timestamp_granularity',
+						type: 'options',
+						default: '',
+						options: [
+							{ name: 'None', value: '', description: 'No timestamps' },
+							{ name: 'Segment', value: 'segment', description: 'One start/end pair per segment' },
+							{ name: 'Word', value: 'word', description: 'One start/end pair per word. Saaras V4 only, and not with Translate mode.' },
+						],
+						description: 'Level of detail for timestamps in the response. Saaras V4 only.',
+					},
+					{
+						displayName: 'Timestamps (Legacy)',
 						name: 'with_timestamps',
 						type: 'boolean',
 						default: false,
-						description: 'Whether to return chunk-level timestamps',
+						description: 'Whether to return the older chunk-level timestamps. Deprecated: use Timestamp Granularity instead.',
 					},
 					{
 						displayName: 'Language',
@@ -465,7 +477,7 @@ export class Sarvam implements INodeType {
 				default: 'bulbul:v4-flash',
 				options: [
 					{ name: 'Bulbul V4 Flash', value: 'bulbul:v4-flash', description: 'Latest model with 200+ persona voices' },
-					{ name: 'Bulbul V3 (Ends Nov 10, 2026)', value: 'bulbul:v3', description: 'Legacy model with classic speakers' },
+					{ name: 'Bulbul V3', value: 'bulbul:v3', description: 'Previous model with classic speakers; still the API default when model is omitted' },
 				],
 				displayOptions: { show: { resource: ['speech'], operation: ['textToSpeech'] } },
 			},
@@ -722,6 +734,15 @@ async function handleSpeechOperations(
 		const options = this.getNodeParameter('speechToTextOptions', i, {}) as IDataObject;
 		if (options.language_code) extraFields.language_code = options.language_code;
 		if (options.with_timestamps) extraFields.with_timestamps = 'true';
+		if (options.timestamp_granularity) {
+			if (extraFields.model !== 'saaras:v4') {
+				throw new NodeOperationError(this.getNode(), 'Timestamp Granularity is only supported with Saaras V4. Switch the Model to Saaras V4.');
+			}
+			if (options.timestamp_granularity === 'word' && extraFields.mode === 'translate') {
+				throw new NodeOperationError(this.getNode(), 'Word-level timestamps are not available in Translate mode. Switch the Mode, or use Segment granularity.');
+			}
+			extraFields.timestamp_granularity = options.timestamp_granularity;
+		}
 		if (options.keyterms) {
 			if (extraFields.model !== 'saaras:v4') {
 				throw new NodeOperationError(this.getNode(), 'Key Terms are only supported with Saaras V4. Switch the Model to Saaras V4.');
