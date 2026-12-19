@@ -465,7 +465,7 @@ export class Sarvam implements INodeType {
 				default: 'bulbul:v4-flash',
 				options: [
 					{ name: 'Bulbul V4 Flash', value: 'bulbul:v4-flash', description: 'Latest model with 200+ persona voices' },
-					{ name: 'Bulbul V3 (Ends Nov 10, 2026)', value: 'bulbul:v3', description: 'Legacy model with classic speakers' },
+					{ name: 'Bulbul V3', value: 'bulbul:v3', description: 'Sarvam\'s default when no model is chosen; classic speaker names' },
 				],
 				displayOptions: { show: { resource: ['speech'], operation: ['textToSpeech'] } },
 			},
