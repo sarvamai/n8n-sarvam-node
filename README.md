@@ -51,7 +51,7 @@ In n8n, create a new **Sarvam AI API** credential and paste your API key.
 | DeepSeek V4.1 Flash 1214 | `deepseekv4.1-flash-1214` | 1M | Low, Medium, High, Max, or Disabled |
 | Qwen 3.8 27B | `qwen38-27b` | 262K | Low, Medium, High, Max (all think the same), or Disabled |
 
-**GLM 5.3 defaults:** with Reasoning Effort on **Auto** and **Max Tokens** not set, the node sends `high` and 16,384 for GLM 5.3. The API's own defaults (Max, with a 2,048-token cap) spend the whole cap on thinking and return empty answers. Choose **Max** or set **Max Tokens** to override either one.
+**GLM 5.3 defaults:** the API's own defaults for GLM 5.3 (Max reasoning, 2,048-token cap) spend the whole cap on thinking and return empty answers. So the node sends `high` when Reasoning Effort is **Auto**, and 16,384 when **Max Tokens** is not set; each applies on its own, so picking **Max** still gets 16,384 unless you set Max Tokens. High usually finishes in a few thousand tokens, but on large coding tasks it can still think through the whole cap and return an empty answer: pick **Low** or raise **Max Tokens**.
 
 The node checks the Reasoning Effort against the model before sending the request. Reasoning tokens count toward **Max Tokens** and are billed as output tokens. See [Sarvam's model list](https://docs.sarvam.ai/api/token-factory/models) for prices.
 
@@ -63,7 +63,7 @@ A model ID set by an expression (rather than picked from the list) is not checke
 
 - **Wiki Grounding is removed.** `/v2` rejects the `wiki_grounding` field. Workflows that set it still run; the option is ignored.
 - **Reasoning Effort is checked against the model** before the request is sent. A level the model doesn't accept (for example **Max** on Sarvam 105B, or **Disabled** on GLM) now stops the node with an error that lists the accepted levels. See the table above.
-- **Replies are no longer capped at 2,048 tokens by default.** `/v1` stopped every reply at 2,048 tokens when **Max Tokens** was not set. `/v2` doesn't cap replies on most models, so they can be much longer and cost more. Add **Max Tokens** to control length and cost. Reasoning counts toward it, so leave room for the model to think: a small cap like 2,048 or 4,096 can return an empty answer from reasoning models on harder tasks.
+- **Replies are no longer capped at 2,048 tokens by default.** `/v1` stopped every reply at 2,048 tokens when **Max Tokens** was not set. `/v2` doesn't cap replies on most models, so they can be much longer and cost more. Add **Max Tokens** to control length and cost. Reasoning counts toward it, so leave room for the model to think: a small cap like 2,048 or 4,096 can return an empty answer from reasoning models on harder tasks. When you add **Max Tokens** in the node it now starts at 16,384 (0.2.x: 4,096).
 - **The default reasoning level on Sarvam 105B is now `low`.** With Reasoning Effort left on **Auto (Model Default)**, the model uses its `/v2` default, `low`. 0.2.x labelled the default **Medium**. Set **Medium** explicitly to keep the old behaviour.
 
 ## Speech to Text Modes

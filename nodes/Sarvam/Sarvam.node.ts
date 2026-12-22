@@ -696,10 +696,10 @@ export class Sarvam implements INodeType {
 						displayName: 'Max Tokens',
 						name: 'max_tokens',
 						type: 'number',
-						default: 4096,
+						default: 16384,
 						typeOptions: { minValue: 1 },
 						description:
-							'Caps the reply, including reasoning tokens. When not set, replies are not capped, except GLM 5.3, which gets 16,384. Raise it or lower Reasoning Effort if answers come back empty.',
+							'Caps the reply, including reasoning tokens. When not set, replies are not capped, except GLM 5.3, which gets 16,384. A small cap can return empty answers from reasoning models: raise it or lower Reasoning Effort.',
 					},
 					{
 						displayName: 'Presence Penalty',
@@ -715,7 +715,7 @@ export class Sarvam implements INodeType {
 						type: 'options',
 						default: '',
 						options: [
-							{ name: 'Auto (Model Default)', value: '', description: 'Let the model use its own default (GLM 5.3: High)' },
+							{ name: 'Auto (Model Default)', value: '', description: "Model's own default; the node uses High for GLM 5.3" },
 							{ name: 'Disabled', value: 'none', description: 'Turn thinking off (Sarvam 105B, Gemma 4, DeepSeek, Qwen)' },
 							{ name: 'High', value: 'high' },
 							{ name: 'Low', value: 'low' },

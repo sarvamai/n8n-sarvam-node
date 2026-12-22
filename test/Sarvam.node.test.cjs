@@ -151,9 +151,15 @@ test('glm5.3 sends max_tokens 16384 and reasoning_effort high when both are left
 	assert.equal(ctx.calls[0].options.body.reasoning_effort, 'high');
 });
 
-test('glm5.3 sends the Reasoning Effort the user picked', async () => {
+test('glm5.3 with Max picked and Max Tokens empty sends max and 16384', async () => {
 	const { ctx } = await run(chat('glm5.3', { reasoning_effort: 'max' }));
 	assert.equal(ctx.calls[0].options.body.reasoning_effort, 'max');
+	assert.equal(ctx.calls[0].options.body.max_tokens, 16384);
+});
+
+test('Max Tokens is pre-filled with 16384 when the option is added', () => {
+	const options = node.description.properties.find((p) => p.name === 'chatOptions').options;
+	assert.equal(options.find((o) => o.name === 'max_tokens').default, 16384);
 });
 
 for (const model of ['sarvam-105b', 'glm5.3-flash', 'gemma4', 'deepseekv4.1-flash-1214', 'qwen38-27b', 'some-new-model']) {
