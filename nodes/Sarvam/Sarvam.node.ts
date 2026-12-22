@@ -20,12 +20,14 @@ interface ChatModel {
 	// How to turn thinking off: send "none", leave the field out, or not possible.
 	// JSON null does not work on /v2: it means "use the default" and the model still reasons.
 	reasoningOff: 'none' | 'omit' | 'unsupported';
-	// Sent when Max Tokens is empty. Only for models whose server default is too small to finish an answer.
+	// Sent when Max Tokens / Reasoning Effort are left empty, for models whose server defaults return empty answers.
 	defaultMaxTokens?: number;
+	defaultReasoningEffort?: ReasoningLevel;
 }
 
 // Serverless chat models on POST /v2/chat/completions.
-// Reasoning levels follow each model's page on docs.sarvam.ai/api/token-factory/models and GET /v2/models (checked 2026-12-16).
+// Reasoning levels follow each model's page on docs.sarvam.ai/api/token-factory/models and live calls (checked 2026-12-22).
+// GET /v2/models omits `medium` for DeepSeek, but the API accepts it and the docs list it.
 const CHAT_MODELS: ChatModel[] = [
 	{
 		name: 'Sarvam 105B',
@@ -44,12 +46,13 @@ const CHAT_MODELS: ChatModel[] = [
 	{
 		name: 'GLM 5.3',
 		value: 'glm5.3',
-		description: '1M context; always reasons (defaults to max)',
+		description: '1M context; always reasons (node default: High)',
 		reasoningLevels: ['low', 'high', 'max'],
 		reasoningOff: 'unsupported',
-		// The API caps glm5.3 at 2,048 tokens when max_tokens is unset; at its default effort (max)
-		// the thinking alone uses all of them and the answer comes back empty (checked 2026-12-22).
-		defaultMaxTokens: 32768,
+		// Server defaults (max_tokens 2,048, effort max) return empty answers: the thinking uses the whole cap.
+		// Even with 32,768, max ran out on a medium coding task; high finished it in ~8K tokens (checked 2026-12-22).
+		defaultMaxTokens: 16384,
+		defaultReasoningEffort: 'high',
 	},
 	{
 		name: 'GLM 5.3 Flash',
@@ -696,7 +699,7 @@ export class Sarvam implements INodeType {
 						default: 4096,
 						typeOptions: { minValue: 1 },
 						description:
-							'Caps the reply, including reasoning tokens. When not set, replies are not capped, except GLM 5.3, which gets 32,768. Raise it or lower Reasoning Effort if answers come back empty.',
+							'Caps the reply, including reasoning tokens. When not set, replies are not capped, except GLM 5.3, which gets 16,384. Raise it or lower Reasoning Effort if answers come back empty.',
 					},
 					{
 						displayName: 'Presence Penalty',
@@ -712,7 +715,7 @@ export class Sarvam implements INodeType {
 						type: 'options',
 						default: '',
 						options: [
-							{ name: 'Auto (Model Default)', value: '', description: 'Let the model use its own default' },
+							{ name: 'Auto (Model Default)', value: '', description: 'Let the model use its own default (GLM 5.3: High)' },
 							{ name: 'Disabled', value: 'none', description: 'Turn thinking off (Sarvam 105B, Gemma 4, DeepSeek, Qwen)' },
 							{ name: 'High', value: 'high' },
 							{ name: 'Low', value: 'low' },
@@ -922,8 +925,12 @@ function applyReasoningEffort(
 ): void {
 	const spec = CHAT_MODELS.find((m) => m.value === model);
 	// Unknown ids (e.g. set by expression) pass through unchecked; the API returns 400/404 if invalid.
-	if (!effort || !spec) {
+	if (!spec) {
 		if (effort) body.reasoning_effort = effort;
+		return;
+	}
+	if (!effort) {
+		if (spec.defaultReasoningEffort) body.reasoning_effort = spec.defaultReasoningEffort;
 		return;
 	}
 	if (spec.reasoningLevels.length === 0) return; // model never reasons; a level would be ignored

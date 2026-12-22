@@ -77,7 +77,7 @@ for (const model of property('chatModel').options.map((o) => o.value)) {
 		assert.equal(options.url, 'https://api.sarvam.ai/v2/chat/completions');
 		assert.equal(options.json, true);
 		const expected = { model, messages: [{ role: 'user', content: 'Namaste' }] };
-		if (model === 'glm5.3') expected.max_tokens = 32768;
+		if (model === 'glm5.3') Object.assign(expected, { max_tokens: 16384, reasoning_effort: 'high' });
 		assert.deepEqual(options.body, expected);
 		assert.deepEqual(output, [[{ json: { id: 'chatcmpl-1', choices: [] }, pairedItem: { item: 0 } }]]);
 	});
@@ -99,6 +99,7 @@ test('system message and sampling options are passed through', async () => {
 		frequency_penalty: 0.5,
 		presence_penalty: -0.5,
 		seed: 7,
+		reasoning_effort: 'high',
 	});
 });
 
@@ -144,10 +145,23 @@ test('sarvam-105b-conversations never sends reasoning_effort', async () => {
 	}
 });
 
-test('glm5.3 sends max_tokens 32768 when Max Tokens is not set', async () => {
+test('glm5.3 sends max_tokens 16384 and reasoning_effort high when both are left empty', async () => {
 	const { ctx } = await run(chat('glm5.3'));
-	assert.equal(ctx.calls[0].options.body.max_tokens, 32768);
+	assert.equal(ctx.calls[0].options.body.max_tokens, 16384);
+	assert.equal(ctx.calls[0].options.body.reasoning_effort, 'high');
 });
+
+test('glm5.3 sends the Reasoning Effort the user picked', async () => {
+	const { ctx } = await run(chat('glm5.3', { reasoning_effort: 'max' }));
+	assert.equal(ctx.calls[0].options.body.reasoning_effort, 'max');
+});
+
+for (const model of ['sarvam-105b', 'glm5.3-flash', 'gemma4', 'deepseekv4.1-flash-1214', 'qwen38-27b', 'some-new-model']) {
+	test(`${model} sends no reasoning_effort when Reasoning Effort is Auto`, async () => {
+		const { ctx } = await run(chat(model));
+		assert.ok(!('reasoning_effort' in ctx.calls[0].options.body));
+	});
+}
 
 test('glm5.3 sends the Max Tokens the user set', async () => {
 	const { ctx } = await run(chat('glm5.3', { max_tokens: 1000 }));
