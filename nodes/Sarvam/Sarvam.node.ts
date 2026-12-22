@@ -20,6 +20,8 @@ interface ChatModel {
 	// How to turn thinking off: send "none", leave the field out, or not possible.
 	// JSON null does not work on /v2: it means "use the default" and the model still reasons.
 	reasoningOff: 'none' | 'omit' | 'unsupported';
+	// Sent when Max Tokens is empty. Only for models whose server default is too small to finish an answer.
+	defaultMaxTokens?: number;
 }
 
 // Serverless chat models on POST /v2/chat/completions.
@@ -45,6 +47,9 @@ const CHAT_MODELS: ChatModel[] = [
 		description: '1M context; always reasons (defaults to max)',
 		reasoningLevels: ['low', 'high', 'max'],
 		reasoningOff: 'unsupported',
+		// The API caps glm5.3 at 2,048 tokens when max_tokens is unset; at its default effort (max)
+		// the thinking alone uses all of them and the answer comes back empty (checked 2026-12-22).
+		defaultMaxTokens: 32768,
 	},
 	{
 		name: 'GLM 5.3 Flash',
@@ -64,21 +69,21 @@ const CHAT_MODELS: ChatModel[] = [
 		name: 'DeepSeek V4.1 Flash 1017',
 		value: 'deepseekv4.1-flash-1017',
 		description: '1M context; image input; reasons by default (high)',
-		reasoningLevels: ['low', 'high', 'max'],
+		reasoningLevels: ['low', 'medium', 'high', 'max'],
 		reasoningOff: 'none',
 	},
 	{
 		name: 'DeepSeek V4.1 Flash 1017 Interactive',
 		value: 'deepseekv4.1-flash-1017-interactive',
 		description: 'Same model on a high-throughput deployment (200+ output tokens/s)',
-		reasoningLevels: ['low', 'high', 'max'],
+		reasoningLevels: ['low', 'medium', 'high', 'max'],
 		reasoningOff: 'none',
 	},
 	{
 		name: 'DeepSeek V4.1 Flash 1214',
 		value: 'deepseekv4.1-flash-1214',
 		description: 'Newest DeepSeek V4.1 Flash; 1M context; image input; reasons by default (high)',
-		reasoningLevels: ['low', 'high', 'max'],
+		reasoningLevels: ['low', 'medium', 'high', 'max'],
 		reasoningOff: 'none',
 	},
 	{
@@ -690,7 +695,8 @@ export class Sarvam implements INodeType {
 						type: 'number',
 						default: 4096,
 						typeOptions: { minValue: 1 },
-						description: 'Reasoning tokens count toward this limit. Raise it or disable reasoning if answers come back empty.',
+						description:
+							'Caps the reply, including reasoning tokens. When not set, replies are not capped, except GLM 5.3, which gets 32,768. Raise it or lower Reasoning Effort if answers come back empty.',
 					},
 					{
 						displayName: 'Presence Penalty',
@@ -711,7 +717,7 @@ export class Sarvam implements INodeType {
 							{ name: 'High', value: 'high' },
 							{ name: 'Low', value: 'low' },
 							{ name: 'Max', value: 'max', description: 'GLM, Gemma 4, DeepSeek and Qwen' },
-							{ name: 'Medium', value: 'medium', description: 'Sarvam 105B and Qwen' },
+							{ name: 'Medium', value: 'medium', description: 'Sarvam 105B, DeepSeek and Qwen' },
 						],
 						description: 'How much the model thinks before answering. Reasoning tokens are billed as output tokens.',
 					},
@@ -896,6 +902,10 @@ async function handleChatOperations(
 	if (options.temperature !== undefined) body.temperature = options.temperature;
 	if (options.top_p !== undefined) body.top_p = options.top_p;
 	if (options.max_tokens) body.max_tokens = options.max_tokens;
+	else {
+		const defaultMaxTokens = CHAT_MODELS.find((m) => m.value === model)?.defaultMaxTokens;
+		if (defaultMaxTokens) body.max_tokens = defaultMaxTokens;
+	}
 	if (options.frequency_penalty !== undefined) body.frequency_penalty = options.frequency_penalty;
 	if (options.presence_penalty !== undefined) body.presence_penalty = options.presence_penalty;
 	if (options.seed !== undefined) body.seed = options.seed;
@@ -935,7 +945,7 @@ function applyReasoningEffort(
 }
 
 function formatApiError(error: unknown): string {
-	type ErrorBody = { error?: { message?: string; code?: string }; detail?: string };
+	type ErrorBody = { error?: { message?: string; code?: string }; detail?: unknown };
 	// n8n's httpRequestWithAuthentication throws a NodeApiError: the status is a string in
 	// `httpCode` and Sarvam's JSON body is in `context.data`. Plain errors carry `statusCode`/`body`.
 	const err = error as {
@@ -949,7 +959,15 @@ function formatApiError(error: unknown): string {
 	const status = err.statusCode ?? (err.httpCode ? Number(err.httpCode) : undefined);
 	const body = err.body ?? err.context?.data;
 	const apiMessage =
-		body?.error?.message ?? body?.detail ?? err.description ?? err.message ?? 'Unknown error';
+		body?.error?.message ??
+		(body?.detail === undefined
+			? undefined
+			: typeof body.detail === 'string'
+				? body.detail
+				: JSON.stringify(body.detail)) ??
+		err.description ??
+		err.message ??
+		'Unknown error';
 
 	if (status === 401 || status === 403) {
 		return 'Invalid or expired API key. Check your Sarvam AI credential.';

@@ -46,9 +46,9 @@ In n8n, create a new **Sarvam AI API** credential and paste your API key.
 | GLM 5.3 | `glm5.3` | 1M | Low, High, Max (can't be disabled) |
 | GLM 5.3 Flash | `glm5.3-flash` | 1M | Low, High, Max (can't be disabled) |
 | Gemma 4 31B | `gemma4` | 262K | Low, High, Max; off unless set |
-| DeepSeek V4.1 Flash 1017 | `deepseekv4.1-flash-1017` | 1M | Low, High, Max, or Disabled |
-| DeepSeek V4.1 Flash 1017 Interactive | `deepseekv4.1-flash-1017-interactive` | 1M | Low, High, Max, or Disabled |
-| DeepSeek V4.1 Flash 1214 | `deepseekv4.1-flash-1214` | 1M | Low, High, Max, or Disabled |
+| DeepSeek V4.1 Flash 1017 | `deepseekv4.1-flash-1017` | 1M | Low, Medium, High, Max, or Disabled |
+| DeepSeek V4.1 Flash 1017 Interactive | `deepseekv4.1-flash-1017-interactive` | 1M | Low, Medium, High, Max, or Disabled |
+| DeepSeek V4.1 Flash 1214 | `deepseekv4.1-flash-1214` | 1M | Low, Medium, High, Max, or Disabled |
 | Qwen 3.8 27B | `qwen38-27b` | 262K | Low, Medium, High, Max (all think the same), or Disabled |
 
 The node checks the Reasoning Effort against the model before sending the request. Reasoning tokens count toward **Max Tokens** and are billed as output tokens. See [Sarvam's model list](https://docs.sarvam.ai/api/token-factory/models) for prices.
@@ -61,6 +61,8 @@ A model ID set by an expression (rather than picked from the list) is not checke
 
 - **Wiki Grounding is removed.** `/v2` rejects the `wiki_grounding` field. Workflows that set it still run; the option is ignored.
 - **Reasoning Effort is checked against the model** before the request is sent. A level the model doesn't accept (for example **Max** on Sarvam 105B, or **Disabled** on GLM) now stops the node with an error that lists the accepted levels. See the table above.
+- **Replies are no longer capped at 2,048 tokens by default.** `/v1` stopped every reply at 2,048 tokens when **Max Tokens** was not set. `/v2` doesn't cap replies on most models, so they can be much longer and cost more. Add **Max Tokens** to control length and cost. Reasoning counts toward it, so leave room for the model to think: a small cap like 2,048 or 4,096 can return an empty answer from reasoning models on harder tasks.
+- **GLM 5.3 gets Max Tokens 32,768 when you don't set it.** The API's own default for GLM 5.3 is 2,048, and at its default reasoning level (Max) the model can use all of it on thinking and return an empty answer. The node sends 32,768 instead. Set **Max Tokens** to use a different value.
 - **The default reasoning level on Sarvam 105B is now `low`.** With Reasoning Effort left on **Auto (Model Default)**, the model uses its `/v2` default, `low`. 0.2.x labelled the default **Medium**. Set **Medium** explicitly to keep the old behaviour.
 
 ## Speech to Text Modes

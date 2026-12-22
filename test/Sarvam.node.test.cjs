@@ -76,7 +76,9 @@ for (const model of property('chatModel').options.map((o) => o.value)) {
 		assert.equal(options.method, 'POST');
 		assert.equal(options.url, 'https://api.sarvam.ai/v2/chat/completions');
 		assert.equal(options.json, true);
-		assert.deepEqual(options.body, { model, messages: [{ role: 'user', content: 'Namaste' }] });
+		const expected = { model, messages: [{ role: 'user', content: 'Namaste' }] };
+		if (model === 'glm5.3') expected.max_tokens = 32768;
+		assert.deepEqual(options.body, expected);
 		assert.deepEqual(output, [[{ json: { id: 'chatcmpl-1', choices: [] }, pairedItem: { item: 0 } }]]);
 	});
 }
@@ -142,6 +144,23 @@ test('sarvam-105b-conversations never sends reasoning_effort', async () => {
 	}
 });
 
+test('glm5.3 sends max_tokens 32768 when Max Tokens is not set', async () => {
+	const { ctx } = await run(chat('glm5.3'));
+	assert.equal(ctx.calls[0].options.body.max_tokens, 32768);
+});
+
+test('glm5.3 sends the Max Tokens the user set', async () => {
+	const { ctx } = await run(chat('glm5.3', { max_tokens: 1000 }));
+	assert.equal(ctx.calls[0].options.body.max_tokens, 1000);
+});
+
+for (const model of ['sarvam-105b', 'sarvam-105b-conversations', 'glm5.3-flash', 'gemma4', 'deepseekv4.1-flash-1214', 'qwen38-27b', 'some-new-model']) {
+	test(`${model} sends no max_tokens when Max Tokens is not set`, async () => {
+		const { ctx } = await run(chat(model));
+		assert.ok(!('max_tokens' in ctx.calls[0].options.body));
+	});
+}
+
 const accepted = [
 	['sarvam-105b', 'low'],
 	['sarvam-105b', 'medium'],
@@ -153,6 +172,9 @@ const accepted = [
 	['deepseekv4.1-flash-1017', 'low'],
 	['deepseekv4.1-flash-1017-interactive', 'max'],
 	['deepseekv4.1-flash-1214', 'high'],
+	['deepseekv4.1-flash-1017', 'medium'],
+	['deepseekv4.1-flash-1017-interactive', 'medium'],
+	['deepseekv4.1-flash-1214', 'medium'],
 	['qwen38-27b', 'low'],
 	['qwen38-27b', 'medium'],
 	['qwen38-27b', 'high'],
@@ -171,9 +193,6 @@ const rejected = [
 	['glm5.3', 'medium', /doesn't accept reasoning effort "medium"/],
 	['sarvam-105b', 'max', /doesn't accept reasoning effort "max"/],
 	['gemma4', 'medium', /doesn't accept reasoning effort "medium"/],
-	['deepseekv4.1-flash-1017', 'medium', /doesn't accept reasoning effort "medium"/],
-	['deepseekv4.1-flash-1017-interactive', 'medium', /doesn't accept reasoning effort "medium"/],
-	['deepseekv4.1-flash-1214', 'medium', /doesn't accept reasoning effort "medium"/],
 ];
 for (const [model, effort, message] of rejected) {
 	test(`${model} rejects reasoning_effort ${effort} before calling the API`, async () => {
@@ -230,6 +249,17 @@ for (const [httpCode, data, message] of realErrors) {
 		await assert.rejects(node.execute.call(ctx), (err) => message.test(err.message));
 	});
 }
+
+// FastAPI-style validation errors put a list of objects in `detail`.
+test('a 422 with a list in detail shows the details, not [object Object]', async () => {
+	const detail = [{ loc: ['body', 'messages'], msg: 'Field required', type: 'missing' }];
+	const ctx = context(chat('glm5.3'), { error: n8nApiError(422, { detail }, null) });
+	await assert.rejects(node.execute.call(ctx), (err) => {
+		assert.doesNotMatch(err.message, /\[object Object\]/);
+		assert.match(err.message, /^Invalid request: .*Field required/);
+		return true;
+	});
+});
 
 test('continue on fail returns the error as item data', async () => {
 	const error = Object.assign(new Error('Request failed'), { statusCode: 429, body: {} });
