@@ -86,7 +86,7 @@ If the log shows **`NPM_TOKEN length: …`** but **`npm whoami` → 401**, the s
 ## Resources
 
 - [Sarvam AI Documentation](https://docs.sarvam.ai)
-- [API Reference](https://docs.sarvam.ai/api-reference-docs/introduction)
+- [API Reference](https://docs.sarvam.ai/api-reference/introduction)
 - [n8n Community Nodes](https://docs.n8n.io/integrations/community-nodes/)
 
 ## License
