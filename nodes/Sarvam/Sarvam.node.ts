@@ -346,6 +346,7 @@ export class Sarvam implements INodeType {
 				options: [
 					{ name: 'Chat', value: 'chat' },
 					{ name: 'Speech', value: 'speech' },
+					{ name: 'Text', value: 'text' },
 				],
 				default: 'speech',
 			},
@@ -373,6 +374,19 @@ export class Sarvam implements INodeType {
 					{ name: 'Complete', value: 'complete', description: 'Generate a chat completion', action: 'Complete chat' },
 				],
 				default: 'complete',
+			},
+			{
+				displayName: 'Operation',
+				name: 'operation',
+				type: 'options',
+				noDataExpression: true,
+				displayOptions: { show: { resource: ['text'] } },
+				options: [
+					{ name: 'Identify Language', value: 'identifyLanguage', description: 'Detect the language of a piece of text', action: 'Identify language' },
+					{ name: 'Transliterate', value: 'transliterate', description: 'Convert text between scripts, keeping the words', action: 'Transliterate text' },
+					{ name: 'Translate', value: 'translate', description: 'Translate text between Indian languages', action: 'Translate text' },
+				],
+				default: 'translate',
 			},
 
 			// ════════════════ SPEECH > SPEECH TO TEXT ════════════════
@@ -558,6 +572,75 @@ export class Sarvam implements INodeType {
 			},
 
 			// ════════════════ CHAT > COMPLETE ════════════════
+			// ════════════════ TEXT ════════════════
+			{
+				displayName: 'Text',
+				name: 'textInput',
+				type: 'string',
+				typeOptions: { rows: 4 },
+				required: true,
+				default: '',
+				displayOptions: { show: { resource: ['text'] } },
+				description: 'The text to translate, transliterate or identify',
+			},
+			{
+				displayName: 'Source Language',
+				name: 'textSourceLanguage',
+				type: 'options',
+				default: 'unknown',
+				options: STT_LANGUAGES,
+				displayOptions: { show: { resource: ['text'], operation: ['translate', 'transliterate'] } },
+				description: 'Language of the input. Transliteration and Mayura translation also accept auto-detect.',
+			},
+			{
+				displayName: 'Target Language',
+				name: 'textTargetLanguage',
+				type: 'options',
+				default: 'hi-IN',
+				options: STT_LANGUAGES.filter((language) => language.value !== 'unknown'),
+				displayOptions: { show: { resource: ['text'], operation: ['translate', 'transliterate'] } },
+				description: 'Language to produce',
+			},
+			{
+				displayName: 'Model',
+				name: 'translateModel',
+				type: 'options',
+				default: 'mayura:v1',
+				options: [
+					{ name: 'Mayura V1', value: 'mayura:v1', description: 'Supports auto-detect and style control' },
+					{ name: 'Sarvam Translate V1', value: 'sarvam-translate:v1', description: 'Requires an explicit source language' },
+				],
+				displayOptions: { show: { resource: ['text'], operation: ['translate'] } },
+			},
+			{
+				displayName: 'Options',
+				name: 'textOptions',
+				type: 'collection',
+				placeholder: 'Add Option',
+				default: {},
+				displayOptions: { show: { resource: ['text'], operation: ['translate', 'transliterate'] } },
+				options: [
+					{
+						displayName: 'Numerals Format',
+						name: 'numerals_format',
+						type: 'options',
+						default: 'international',
+						options: [
+							{ name: 'International', value: 'international' },
+							{ name: 'Native', value: 'native' },
+						],
+					},
+					{
+						displayName: 'Spoken Form',
+						name: 'spoken_form',
+						type: 'boolean',
+						default: false,
+						description: 'Whether numbers and symbols are written as they are spoken. Transliteration only.',
+						displayOptions: { show: { operation: ['transliterate'] } },
+					},
+				],
+			},
+
 			{
 				displayName: 'Model',
 				name: 'chatModel',
@@ -684,6 +767,8 @@ export class Sarvam implements INodeType {
 					continue;
 					}
 					responseData = result;
+				} else if (resource === 'text') {
+					responseData = await handleTextOperations.call(this, operation, i);
 				} else if (resource === 'chat') {
 					responseData = await handleChatOperations.call(this, i);
 				} else {
@@ -797,6 +882,59 @@ async function handleSpeechOperations(
 	}
 
 	throw new NodeOperationError(this.getNode(), `Unknown speech operation: ${operation}`);
+}
+
+
+async function handleTextOperations(
+	this: IExecuteFunctions,
+	operation: string,
+	i: number,
+): Promise<IDataObject> {
+	const input = this.getNodeParameter('textInput', i) as string;
+	if (!input.trim()) {
+		throw new NodeOperationError(this.getNode(), 'Text must not be empty.');
+	}
+
+	if (operation === 'identifyLanguage') {
+		return await makeApiRequest.call(this, 'POST', '/text-lid', { input });
+	}
+
+	const options = this.getNodeParameter('textOptions', i, {}) as IDataObject;
+	const source = this.getNodeParameter('textSourceLanguage', i, 'unknown') as string;
+	const target = this.getNodeParameter('textTargetLanguage', i, 'hi-IN') as string;
+	const numerals = (options.numerals_format as string | undefined) ?? 'international';
+
+	if (operation === 'transliterate') {
+		const body: IDataObject = {
+			input,
+			// Upstream accepts "auto", not "unknown".
+			source_language_code: source === 'unknown' ? 'auto' : source,
+			target_language_code: target,
+			numerals_format: numerals,
+		};
+		if (options.spoken_form) body.spoken_form = true;
+		return await makeApiRequest.call(this, 'POST', '/transliterate', body);
+	}
+
+	if (operation === 'translate') {
+		const model = this.getNodeParameter('translateModel', i, 'mayura:v1') as string;
+		if (source === 'unknown' && model !== 'mayura:v1') {
+			throw new NodeOperationError(
+				this.getNode(),
+				'Auto-detect needs Mayura V1. Pick a source language or switch the model.',
+			);
+		}
+		const body: IDataObject = {
+			input,
+			source_language_code: source === 'unknown' ? 'auto' : source,
+			target_language_code: target,
+			model,
+			numerals_format: numerals,
+		};
+		return await makeApiRequest.call(this, 'POST', '/translate', body);
+	}
+
+	throw new NodeOperationError(this.getNode(), `Unknown text operation: ${operation}`);
 }
 
 async function handleChatOperations(
