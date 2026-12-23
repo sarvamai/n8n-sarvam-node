@@ -5,7 +5,7 @@ import type {
 	INodeType,
 	INodeTypeDescription,
 } from 'n8n-workflow';
-import { NodeOperationError } from 'n8n-workflow';
+import { NodeOperationError, sleep } from 'n8n-workflow';
 
 const BASE_URL = 'https://api.sarvam.ai';
 
@@ -358,6 +358,7 @@ export class Sarvam implements INodeType {
 				noDataExpression: true,
 				displayOptions: { show: { resource: ['speech'] } },
 				options: [
+					{ name: 'Batch Speech to Text', value: 'batchSpeechToText', description: 'Transcribe recordings up to two hours through a batch job', action: 'Batch speech to text' },
 					{ name: 'Speech to Text', value: 'speechToText', description: 'Transcribe audio to text with multiple output modes', action: 'Speech to text' },
 					{ name: 'Text to Speech', value: 'textToSpeech', description: 'Convert text to spoken audio', action: 'Text to speech' },
 				],
@@ -382,7 +383,7 @@ export class Sarvam implements INodeType {
 				type: 'string',
 				required: true,
 				default: 'data',
-				displayOptions: { show: { resource: ['speech'], operation: ['speechToText'] } },
+				displayOptions: { show: { resource: ['speech'], operation: ['speechToText', 'batchSpeechToText'] } },
 				description: 'Name of the binary property containing the audio file',
 			},
 			{
@@ -398,7 +399,7 @@ export class Sarvam implements INodeType {
 					{ name: 'Transliterate (Roman)', value: 'translit', description: 'Romanize speech to Latin script' },
 					{ name: 'Verbatim', value: 'verbatim', description: 'Exact word-for-word transcription without normalization' },
 				],
-				displayOptions: { show: { resource: ['speech'], operation: ['speechToText'] } },
+				displayOptions: { show: { resource: ['speech'], operation: ['speechToText', 'batchSpeechToText'] } },
 			},
 			{
 				displayName: 'Model',
@@ -410,7 +411,7 @@ export class Sarvam implements INodeType {
 					{ name: 'Saaras V4', value: 'saaras:v4', description: 'Latest and recommended; supports key terms' },
 					{ name: 'Saaras V3', value: 'saaras:v3', description: 'Previous version, still available' },
 				],
-				displayOptions: { show: { resource: ['speech'], operation: ['speechToText'] } },
+				displayOptions: { show: { resource: ['speech'], operation: ['speechToText', 'batchSpeechToText'] } },
 			},
 			{
 				displayName: 'Options',
@@ -442,6 +443,48 @@ export class Sarvam implements INodeType {
 						default: 'unknown',
 						options: STT_LANGUAGES,
 						description: 'Language of the audio. Use Auto Detect if unknown.',
+					},
+				],
+			},
+
+			{
+				displayName: 'Options',
+				name: 'batchSpeechToTextOptions',
+				type: 'collection',
+				placeholder: 'Add Option',
+				default: {},
+				displayOptions: { show: { resource: ['speech'], operation: ['batchSpeechToText'] } },
+				options: [
+					{
+						displayName: 'Language',
+						name: 'language_code',
+						type: 'options',
+						default: 'unknown',
+						options: STT_LANGUAGES,
+						description: 'Language of the audio. Use Auto Detect if unknown.',
+					},
+					{
+						displayName: 'Poll Interval (Seconds)',
+						name: 'poll_interval',
+						type: 'number',
+						default: 5,
+						typeOptions: { minValue: 1, maxValue: 60 },
+						description: 'How often to check whether the job has finished',
+					},
+					{
+						displayName: 'Timeout (Seconds)',
+						name: 'timeout',
+						type: 'number',
+						default: 1800,
+						typeOptions: { minValue: 30, maxValue: 7200 },
+						description: 'How long to wait for the job before failing',
+					},
+					{
+						displayName: 'Wait for Completion',
+						name: 'wait',
+						type: 'boolean',
+						default: true,
+						description: 'Whether to wait for the job to finish. Turn off to return the job ID immediately and poll separately.',
 					},
 				],
 			},
@@ -679,7 +722,7 @@ export class Sarvam implements INodeType {
 
 				if (resource === 'speech') {
 					const result = await handleSpeechOperations.call(this, operation, i);
-				if (operation === 'textToSpeech') {
+					if (operation === 'textToSpeech') {
 					returnData.push({ ...(result as unknown as INodeExecutionData), pairedItem: { item: i } });
 					continue;
 					}
@@ -737,6 +780,10 @@ async function handleSpeechOperations(
 			this, '/speech-to-text', dataBuffer,
 			binaryData.fileName ?? 'audio.wav', binaryData.mimeType ?? 'audio/wav', extraFields,
 		);
+	}
+
+	if (operation === 'batchSpeechToText') {
+		return await handleBatchSpeechToText.call(this, i);
 	}
 
 	if (operation === 'textToSpeech') {
@@ -849,6 +896,152 @@ function formatApiError(error: unknown): string {
 		return `Sarvam API server error (${status}). Try again later.`;
 	}
 	return apiMessage;
+}
+
+
+const JOB_BASE = '/speech-to-text/job/v1';
+
+const TERMINAL_JOB_STATES = new Set(['Completed', 'Failed', 'PartiallyCompleted']);
+
+function pickTranscript(payload: unknown): string | undefined {
+	if (typeof payload === 'string') return payload || undefined;
+	if (Array.isArray(payload)) {
+		const parts = payload.map(pickTranscript).filter(Boolean) as string[];
+		return parts.length ? parts.join(' ') : undefined;
+	}
+	if (!payload || typeof payload !== 'object') return undefined;
+	const record = payload as Record<string, unknown>;
+	if (typeof record.transcript === 'string' && record.transcript.trim()) return record.transcript;
+	for (const key of ['diarized_transcript', 'segments', 'results', 'outputs']) {
+		if (key in record) {
+			const nested = pickTranscript(record[key]);
+			if (nested) return nested;
+		}
+	}
+	return undefined;
+}
+
+function outputFileNames(status: IDataObject): string[] {
+	const details = (status.job_details as IDataObject[] | undefined) ?? [];
+	const names: string[] = [];
+	for (const detail of details) {
+		const outputs = (detail.outputs as IDataObject[] | undefined) ?? [];
+		for (const output of outputs) {
+			const name = output.file_name;
+			if (typeof name === 'string' && name) names.push(name);
+		}
+	}
+	return names;
+}
+
+async function handleBatchSpeechToText(
+	this: IExecuteFunctions,
+	i: number,
+): Promise<IDataObject> {
+	const binaryPropertyName = this.getNodeParameter('binaryPropertyName', i) as string;
+	const binaryData = this.helpers.assertBinaryData(i, binaryPropertyName);
+	const dataBuffer = await this.helpers.getBinaryDataBuffer(i, binaryPropertyName);
+
+	const options = this.getNodeParameter('batchSpeechToTextOptions', i, {}) as IDataObject;
+	const model = this.getNodeParameter('sttModel', i, 'saaras:v4') as string;
+	const mode = this.getNodeParameter('sttMode', i, 'transcribe') as string;
+	const wait = (options.wait as boolean | undefined) ?? true;
+	const pollInterval = ((options.poll_interval as number | undefined) ?? 5) * 1000;
+	const timeout = ((options.timeout as number | undefined) ?? 1800) * 1000;
+
+	const jobParameters: IDataObject = { model, mode };
+	if (options.language_code && options.language_code !== 'unknown') {
+		jobParameters.language_code = options.language_code;
+	}
+
+	const job = await makeApiRequest.call(this, 'POST', JOB_BASE, { job_parameters: jobParameters });
+	const jobId = job.job_id as string | undefined;
+	if (!jobId) {
+		throw new NodeOperationError(this.getNode(), 'Sarvam returned no job ID for the batch job.');
+	}
+
+	const fileName = binaryData.fileName ?? 'audio.wav';
+	const upload = await makeApiRequest.call(this, 'POST', `${JOB_BASE}/upload-files`, {
+		job_id: jobId,
+		files: [fileName],
+	});
+	const uploadUrls = (upload.upload_urls as Record<string, { file_url?: string }> | undefined) ?? {};
+	const uploadUrl = uploadUrls[fileName]?.file_url;
+	if (!uploadUrl) {
+		throw new NodeOperationError(this.getNode(), 'Sarvam returned no upload URL for the batch job.');
+	}
+
+	// The presigned URL carries its own authorisation, so it is called without the credential.
+	await this.helpers.httpRequest({
+		method: 'PUT',
+		url: uploadUrl,
+		body: dataBuffer,
+		headers: { 'Content-Type': binaryData.mimeType ?? 'audio/wav' },
+	});
+
+	await makeApiRequest.call(this, 'POST', `${JOB_BASE}/${jobId}/start`, {});
+
+	if (!wait) {
+		return { job_id: jobId, job_state: job.job_state ?? 'Accepted', transcript: null };
+	}
+
+	const deadline = Date.now() + timeout;
+	let status: IDataObject = {};
+	for (;;) {
+		status = (await this.helpers.httpRequestWithAuthentication.call(this, 'sarvamApi', {
+			method: 'GET',
+			url: `${BASE_URL}${JOB_BASE}/${jobId}/status`,
+			json: true,
+		})) as IDataObject;
+
+		const state = status.job_state as string | undefined;
+		if (state && TERMINAL_JOB_STATES.has(state)) break;
+		if (Date.now() >= deadline) {
+			throw new NodeOperationError(
+				this.getNode(),
+				`Batch job ${jobId} did not finish within ${Math.round(timeout / 1000)}s.`,
+			);
+		}
+		await sleep(pollInterval);
+	}
+
+	if (status.job_state === 'Failed') {
+		throw new NodeOperationError(
+			this.getNode(),
+			`Batch job ${jobId} failed: ${(status.error_message as string) || 'no reason given'}`,
+		);
+	}
+
+	const files = outputFileNames(status);
+	if (!files.length) {
+		throw new NodeOperationError(this.getNode(), `Batch job ${jobId} produced no output files.`);
+	}
+
+	const download = await makeApiRequest.call(this, 'POST', `${JOB_BASE}/download-files`, {
+		job_id: jobId,
+		files,
+	});
+	const downloadUrls = (download.download_urls as Record<string, { file_url?: string }> | undefined) ?? {};
+
+	const transcripts: string[] = [];
+	for (const name of files) {
+		const url = downloadUrls[name]?.file_url;
+		if (!url) continue;
+		const payload = (await this.helpers.httpRequest({ method: 'GET', url, json: true })) as unknown;
+		const transcript = pickTranscript(payload);
+		if (transcript) transcripts.push(transcript);
+	}
+
+	if (!transcripts.length) {
+		throw new NodeOperationError(this.getNode(), 'Sarvam batch job returned no transcript.');
+	}
+
+	return {
+		job_id: jobId,
+		job_state: status.job_state,
+		transcript: transcripts.join(' '),
+		output_files: files,
+	};
 }
 
 async function makeApiRequest(

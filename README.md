@@ -28,6 +28,7 @@ In n8n, create a new **Sarvam AI API** credential and paste your API key.
 
 | Operation | Description |
 |---|---|
+| **Batch Speech to Text** | Transcribe long recordings (up to two hours) through Sarvam's batch job API — submit, poll, and return the transcript in one step |
 | **Speech to Text** | Transcribe audio files with multiple modes — transcribe, translate to English, transliterate (roman), code-mixed, and verbatim. Uses Saaras V4 by default (adds key term prompting); Saaras V3 is selectable |
 | **Text to Speech** | Convert text to natural-sounding speech with Bulbul V4 Flash (default, 222 persona voices) or Bulbul V3 (37 voices, ends Nov 10, 2026) |
 
