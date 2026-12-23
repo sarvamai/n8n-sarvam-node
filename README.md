@@ -29,7 +29,16 @@ In n8n, create a new **Sarvam AI API** credential and paste your API key.
 | Operation | Description |
 |---|---|
 | **Speech to Text** | Transcribe audio files with multiple modes — transcribe, translate to English, transliterate (roman), code-mixed, and verbatim. Uses Saaras V4 by default (adds key term prompting); Saaras V3 is selectable |
-| **Text to Speech** | Convert text to natural-sounding speech with Bulbul V4 Flash (default, 222 persona voices) or Bulbul V3 (37 voices, ends Nov 10, 2026) |
+| **Text to Speech** | Convert text to natural-sounding speech with Bulbul V4 Flash (default, 222 persona voices) or Bulbul V3 (37 voices, ends Nov 10, 2026). Also speaks in your own cloned voices, see [Cloned voices](#cloned-voices) |
+
+### Cloned voices
+
+Text to Speech can speak in a voice you cloned on Sarvam, in two ways:
+
+- **Saved voice:** pick your voice from the **Speaker Name or ID** dropdown. It is listed after the stock voices, marked `(cloned)`. You can also paste a voice ID (`svc-...`) as an expression. The dropdown lists your voices from your account; if that list cannot be loaded, the stock voices still show.
+- **Reference clip:** set **Options → Reference Audio Binary Field** to the name of an input binary property holding a clip (WAV recommended, max 10 MB and 15 s). The voice is cloned from that clip for this run, and the Speaker is ignored.
+
+If both are given, the reference clip wins. Cloned voices use Sarvam's voice cloning endpoint, so the text limit there is 1,000 characters (stock voices allow 2,500). Output codec, sample rate, and pace still apply, and the audio comes out in the same binary `data` property as stock voices.
 
 ### Chat
 
