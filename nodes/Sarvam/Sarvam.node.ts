@@ -1,13 +1,32 @@
 import type {
+	ILoadOptionsFunctions,
 	IDataObject,
 	IExecuteFunctions,
 	INodeExecutionData,
+	INodePropertyOptions,
 	INodeType,
 	INodeTypeDescription,
 } from 'n8n-workflow';
 import { NodeOperationError } from 'n8n-workflow';
 
 const BASE_URL = 'https://api.sarvam.ai';
+
+// The voices list endpoint returns at most 200 per page. Its `total` is the size of the
+// returned page, not the overall count, so pages are read until one comes back short.
+const VOICE_PAGE_SIZE = 200;
+const MAX_VOICE_PAGES = 10;
+const CLONED_VOICE_PREFIX = 'svc-';
+
+const TTS_MIME_TYPES: Record<string, string> = {
+	wav: 'audio/wav',
+	mp3: 'audio/mpeg',
+	aac: 'audio/aac',
+	flac: 'audio/flac',
+	linear16: 'audio/L16',
+	opus: 'audio/opus',
+	mulaw: 'audio/basic',
+	alaw: 'audio/basic',
+};
 
 const STT_LANGUAGES = [
 	{ name: 'Auto Detect', value: 'unknown' },
@@ -455,7 +474,7 @@ export class Sarvam implements INodeType {
 				required: true,
 				default: '',
 				displayOptions: { show: { resource: ['speech'], operation: ['textToSpeech'] } },
-				description: 'The text to convert to speech (max 2500 characters)',
+				description: 'The text to convert to speech (max 2500 characters; 1,000 when using a cloned voice)',
 			},
 			{
 				displayName: 'Model',
@@ -470,24 +489,24 @@ export class Sarvam implements INodeType {
 				displayOptions: { show: { resource: ['speech'], operation: ['textToSpeech'] } },
 			},
 			{
-				displayName: 'Speaker',
+				displayName: 'Speaker Name or ID',
 				name: 'ttsSpeakerV3',
 				type: 'options',
 				required: true,
 				default: 'shubh',
-				options: TTS_SPEAKERS,
+				typeOptions: { loadOptionsMethod: 'getSpeakersV3' },
 				displayOptions: { show: { resource: ['speech'], operation: ['textToSpeech'], ttsModel: ['bulbul:v3'] } },
-				description: 'Voice to use for synthesis',
+				description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
 			},
 			{
-				displayName: 'Speaker',
+				displayName: 'Speaker Name or ID',
 				name: 'ttsSpeakerV4',
 				type: 'options',
 				required: true,
 				default: 'shubh_enhi_ads',
-				options: TTS_SPEAKERS_V4,
+				typeOptions: { loadOptionsMethod: 'getSpeakersV4' },
 				displayOptions: { show: { resource: ['speech'], operation: ['textToSpeech'], ttsModel: ['bulbul:v4-flash'] } },
-				description: 'Persona voice in the form name_language_style. V3 speaker names are not valid for V4 Flash.',
+				description: 'Choose from the list, or specify an ID using an <a href="https://docs.n8n.io/code/expressions/">expression</a>',
 			},
 			{
 				displayName: 'Target Language',
@@ -530,6 +549,14 @@ export class Sarvam implements INodeType {
 						default: 1,
 						typeOptions: { minValue: 0.5, maxValue: 2, numberPrecision: 1 },
 						description: 'Speech speed (0.5-2.0)',
+					},
+					{
+						displayName: 'Reference Audio Binary Field',
+						name: 'ref_audio',
+						type: 'string',
+						default: '',
+						placeholder: 'data',
+						description: 'Name of an input binary property holding a reference clip (WAV recommended, max 10 MB and 15 s). Clones the voice from this clip instead of the Speaker, which is then ignored.',
 					},
 					{
 						displayName: 'Sample Rate',
@@ -667,6 +694,17 @@ export class Sarvam implements INodeType {
 		],
 	};
 
+	methods = {
+		loadOptions: {
+			async getSpeakersV3(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return await loadSpeakerOptions.call(this, TTS_SPEAKERS);
+			},
+			async getSpeakersV4(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+				return await loadSpeakerOptions.call(this, TTS_SPEAKERS_V4);
+			},
+		},
+	};
+
 	async execute(this: IExecuteFunctions): Promise<INodeExecutionData[][]> {
 		const items = this.getInputData();
 		const returnData: INodeExecutionData[] = [];
@@ -733,10 +771,12 @@ async function handleSpeechOperations(
 			extraFields.keyterms = JSON.stringify(terms);
 		}
 
-		return await makeFormRequest.call(
-			this, '/speech-to-text', dataBuffer,
-			binaryData.fileName ?? 'audio.wav', binaryData.mimeType ?? 'audio/wav', extraFields,
-		);
+		return (await makeMultipartRequest.call(this, '/speech-to-text', extraFields, {
+			fieldName: 'file',
+			buffer: dataBuffer,
+			fileName: binaryData.fileName ?? 'audio.wav',
+			mimeType: binaryData.mimeType ?? 'audio/wav',
+		})) as IDataObject;
 	}
 
 	if (operation === 'textToSpeech') {
@@ -758,6 +798,13 @@ async function handleSpeechOperations(
 		if (options.speech_sample_rate) body.speech_sample_rate = options.speech_sample_rate;
 		if (options.output_audio_codec) body.output_audio_codec = options.output_audio_codec;
 
+		// A reference clip or a saved cloned voice ID goes to the cloning endpoint. The
+		// values are passed through unchanged, so the opus defaulting below is stock-only.
+		const refAudioField = ((options.ref_audio as string | undefined) ?? '').trim();
+		if (refAudioField || speaker.trim().startsWith(CLONED_VOICE_PREFIX)) {
+			return await synthesizeWithVoiceCloning.call(this, i, body, speaker.trim(), refAudioField);
+		}
+
 		if (options.output_audio_codec === 'opus') {
 			const opusRates = [8000, 16000, 24000, 48000];
 			if (body.speech_sample_rate === undefined) {
@@ -772,25 +819,9 @@ async function handleSpeechOperations(
 		};
 
 		const codec = (options.output_audio_codec as string) ?? 'wav';
-		const mimeTypes: Record<string, string> = {
-			wav: 'audio/wav',
-			mp3: 'audio/mpeg',
-			aac: 'audio/aac',
-			flac: 'audio/flac',
-			linear16: 'audio/L16',
-			opus: 'audio/opus',
-			mulaw: 'audio/basic',
-			alaw: 'audio/basic',
-		};
 
 		if (response.audios && Array.isArray(response.audios) && response.audios.length > 0) {
-			const audioBuffer = Buffer.from(response.audios[0] as string, 'base64');
-			const binaryOutput = await this.helpers.prepareBinaryData(
-				audioBuffer,
-				`output.${codec}`,
-				mimeTypes[codec] ?? 'audio/wav',
-			);
-			return { json: { request_id: response.request_id }, binary: { data: binaryOutput } } as unknown as IDataObject;
+			return await buildAudioOutput.call(this, response.audios[0] as string, codec, response.request_id);
 		}
 
 		return response;
@@ -851,6 +882,102 @@ function formatApiError(error: unknown): string {
 	return apiMessage;
 }
 
+/**
+ * POST /voices/clone. The voice comes from either a saved voice ID or a reference clip, never
+ * both, so when a clip is given the voice ID is left out. Other fields pass through unchanged.
+ */
+async function synthesizeWithVoiceCloning(
+	this: IExecuteFunctions,
+	i: number,
+	body: IDataObject,
+	speaker: string,
+	refAudioField: string,
+): Promise<IDataObject> {
+	const fields: IDataObject = { ...body };
+	delete fields.speaker;
+
+	let file: MultipartFile | undefined;
+	if (refAudioField) {
+		const binaryData = this.helpers.assertBinaryData(i, refAudioField);
+		file = {
+			fieldName: 'ref_audio',
+			buffer: await this.helpers.getBinaryDataBuffer(i, refAudioField),
+			fileName: binaryData.fileName ?? 'reference.wav',
+			mimeType: binaryData.mimeType ?? 'audio/wav',
+		};
+	} else {
+		fields.voice_id = speaker;
+	}
+
+	const response = parseJsonResponse.call(this, await makeMultipartRequest.call(this, '/voices/clone', fields, file));
+	if (typeof response.audio_b64 !== 'string' || response.audio_b64 === '') {
+		throw new NodeOperationError(this.getNode(), 'Sarvam voice cloning returned no audio.');
+	}
+
+	const codec = (body.output_audio_codec as string) ?? 'wav';
+	return await buildAudioOutput.call(this, response.audio_b64, codec, response.request_id);
+}
+
+/** Wraps base64 audio as the binary property `data`, the same for stock and cloned voices. */
+async function buildAudioOutput(
+	this: IExecuteFunctions,
+	audioBase64: string,
+	codec: string,
+	requestId: unknown,
+): Promise<IDataObject> {
+	const binaryOutput = await this.helpers.prepareBinaryData(
+		Buffer.from(audioBase64, 'base64'),
+		`output.${codec}`,
+		TTS_MIME_TYPES[codec] ?? 'audio/wav',
+	);
+	return { json: { request_id: requestId }, binary: { data: binaryOutput } } as unknown as IDataObject;
+}
+
+function parseJsonResponse(this: IExecuteFunctions, raw: unknown): IDataObject & { audio_b64?: unknown; request_id?: unknown } {
+	if (typeof raw !== 'string') return (raw ?? {}) as IDataObject;
+	try {
+		return JSON.parse(raw) as IDataObject;
+	} catch {
+		throw new NodeOperationError(this.getNode(), 'Sarvam returned a response that is not valid JSON.');
+	}
+}
+
+/** Stock speakers for a model, followed by the account's cloned voices. */
+async function loadSpeakerOptions(
+	this: ILoadOptionsFunctions,
+	stockSpeakers: INodePropertyOptions[],
+): Promise<INodePropertyOptions[]> {
+	return [...stockSpeakers, ...(await fetchClonedVoiceOptions.call(this))];
+}
+
+/**
+ * Lists cloned voices from GET /voices, one page at a time. A short page means the end. If the
+ * call fails (for example, no access to cloning yet), returns no voices so the stock list still shows.
+ */
+async function fetchClonedVoiceOptions(this: ILoadOptionsFunctions): Promise<INodePropertyOptions[]> {
+	const options: INodePropertyOptions[] = [];
+	try {
+		for (let page = 0; page < MAX_VOICE_PAGES; page++) {
+			const response = (await this.helpers.httpRequestWithAuthentication.call(this, 'sarvamApi', {
+				method: 'GET',
+				url: `${BASE_URL}/voices`,
+				qs: { limit: VOICE_PAGE_SIZE, offset: page * VOICE_PAGE_SIZE },
+				json: true,
+			})) as { data?: { voices?: Array<{ id: string; name?: string; status?: string }> } };
+
+			const voices = response.data?.voices ?? [];
+			for (const voice of voices) {
+				if (voice.status === 'deleted') continue;
+				options.push({ name: `${voice.name ?? voice.id} (cloned)`, value: voice.id });
+			}
+			if (voices.length < VOICE_PAGE_SIZE) break;
+		}
+	} catch {
+		return [];
+	}
+	return options;
+}
+
 async function makeApiRequest(
 	this: IExecuteFunctions,
 	method: string,
@@ -872,22 +999,30 @@ async function makeApiRequest(
 	}
 }
 
-async function makeFormRequest(
+interface MultipartFile {
+	fieldName: string;
+	buffer: Buffer;
+	fileName: string;
+	mimeType: string;
+}
+
+/** Builds a multipart/form-data body. The file part is optional; text fields follow it. */
+async function makeMultipartRequest(
 	this: IExecuteFunctions,
 	endpoint: string,
-	fileBuffer: Buffer,
-	fileName: string,
-	mimeType: string,
 	extraFields: IDataObject,
-): Promise<IDataObject> {
+	file?: MultipartFile,
+): Promise<unknown> {
 	const boundary = `----n8nBoundary${Date.now()}`;
 	const parts: Buffer[] = [];
 
-	parts.push(Buffer.from(
-		`--${boundary}\r\nContent-Disposition: form-data; name="file"; filename="${fileName}"\r\nContent-Type: ${mimeType}\r\n\r\n`,
-	));
-	parts.push(fileBuffer);
-	parts.push(Buffer.from('\r\n'));
+	if (file) {
+		parts.push(Buffer.from(
+			`--${boundary}\r\nContent-Disposition: form-data; name="${file.fieldName}"; filename="${file.fileName}"\r\nContent-Type: ${file.mimeType}\r\n\r\n`,
+		));
+		parts.push(file.buffer);
+		parts.push(Buffer.from('\r\n'));
+	}
 
 	for (const [key, value] of Object.entries(extraFields)) {
 		if (value !== undefined && value !== null && value !== '') {
