@@ -443,6 +443,14 @@ export class Sarvam implements INodeType {
 						options: STT_LANGUAGES,
 						description: 'Language of the audio. Use Auto Detect if unknown.',
 					},
+					{
+						displayName: 'Language Hints',
+						name: 'language_hints',
+						type: 'string',
+						default: '',
+						placeholder: 'hi-IN, en-IN',
+						description: 'Comma-separated language codes the audio is likely in. A hint, not a filter: the model switches to a listed language only when it is a close second. Saaras V4 with Auto Detect only.',
+					},
 				],
 			},
 
@@ -722,6 +730,16 @@ async function handleSpeechOperations(
 		const options = this.getNodeParameter('speechToTextOptions', i, {}) as IDataObject;
 		if (options.language_code) extraFields.language_code = options.language_code;
 		if (options.with_timestamps) extraFields.with_timestamps = 'true';
+		if (options.language_hints) {
+			if (extraFields.model !== 'saaras:v4') {
+				throw new NodeOperationError(this.getNode(), 'Language Hints are only supported with Saaras V4. Switch the Model to Saaras V4.');
+			}
+			if (options.language_code && options.language_code !== 'unknown') {
+				throw new NodeOperationError(this.getNode(), 'Language Hints need automatic language detection. Set Language to Auto Detect, or remove Language Hints.');
+			}
+			const hints = String(options.language_hints).split(',').map((h) => h.trim()).filter(Boolean);
+			extraFields.language_hints = JSON.stringify(hints);
+		}
 		if (options.keyterms) {
 			if (extraFields.model !== 'saaras:v4') {
 				throw new NodeOperationError(this.getNode(), 'Key Terms are only supported with Saaras V4. Switch the Model to Saaras V4.');
