@@ -18,7 +18,7 @@ n8n-nodes-sarvam
 
 ## Authentication
 
-You need a Sarvam AI API key. Get one from the [Sarvam AI Dashboard](https://dashboard.sarvam.ai) after signing up. You receive ₹1000 free credits on signup.
+You need a Sarvam AI API key. Get one from the [Sarvam AI Dashboard](https://dashboard.sarvam.ai) after signing up.
 
 In n8n, create a new **Sarvam AI API** credential and paste your API key.
 
